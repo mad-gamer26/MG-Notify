@@ -78,6 +78,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -685,8 +687,19 @@ fun AccountName(account: com.matthewdovi.mgnotify.SavedAccount, modifier: Modifi
 
 @Composable
 private fun NotificationRow(notification: AccountNotification, divided: Boolean, isNew: Boolean) {
+    // Read in this order, so the priority comes right after the title.
+    val spoken = listOfNotNull(
+        notification.displayTitle,
+        notification.priorityName?.let { if (it == "Time-Sensitive") "Time-sensitive" else it },
+        if (isNew) "New" else null,
+        if (notification.isEmailNotification) "Email" else notification.parsedMessage.text.toString(),
+        notification.formattedDate,
+    ).filter { it.isNotEmpty() }.joinToString(", ")
     Column {
-        Column(Modifier.padding(RowPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            Modifier.padding(RowPadding).clearAndSetSemantics { contentDescription = spoken },
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     notification.displayTitle,

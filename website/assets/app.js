@@ -357,12 +357,13 @@ document.addEventListener("visibilitychange", scheduleMarkSeen);
 function notificationItem(notification) {
     const id = "n-" + notification.notification_id;
     const title = displayTitle(notification);
+    // The priority is in the heading, so it's heard when moving by heading.
+    const level = priorityName(notification);
     const heading = el("h2", { class: "item-title", id, tabindex: "-1" }, title,
+        level ? el("span", { class: "badge", text: level }) : null,
         state.newIds.has(notification.notification_id) ? el("span", { class: "badge new", text: "New" }) : null);
     const date = el("time", { datetime: notification.created_at, text: MG.formatDate(notification.created_at) });
-    const level = priorityName(notification);
     const meta = el("p", { class: "item-meta" }, date,
-        level ? el("span", { class: "badge", text: level }) : null,
         notification.email ? el("span", { class: "badge", text: "Email" }) : null);
     let body = null;
     if (!notification.email) {

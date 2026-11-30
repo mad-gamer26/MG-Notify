@@ -3316,6 +3316,19 @@ struct NotificationRow: View {
         .padding(.vertical, 4)
         .tint(.blue)
         .accessibilityElement(children: .combine)
+        // Spelled out, so the priority is always read (right after the title).
+        .accessibilityLabel(spokenText)
+    }
+
+    /// Title, priority, New, message (links kept), date.
+    private var spokenText: Text {
+        let before = [
+            notification.displayTitle,
+            notification.priorityName.map { $0 == "Time-Sensitive" ? "Time-sensitive" : $0 },
+            isNew ? "New" : nil,
+        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        let message = notification.isEmailNotification ? Text("Email") : Text(notification.renderedMessage)
+        return Text(before + ", ") + message + Text(", " + notification.formattedDate)
     }
 }
 
