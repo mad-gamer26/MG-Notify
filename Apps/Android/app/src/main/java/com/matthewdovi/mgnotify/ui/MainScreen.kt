@@ -187,6 +187,7 @@ fun MGNotifyApp(model: MGNotifyModel) {
                         Screen.Accounts -> AccountsScreen(model, navigator)
                         Screen.AccountSettings -> AccountSettingsScreen(model, navigator)
                         Screen.About -> AboutScreen(model, navigator)
+                        Screen.CriticalAlerts -> CriticalAlertsScreen(model, navigator)
                         is Screen.EmailDetail -> {
                             LaunchedEffect(top.notification.notificationID) { model.markEmailSeen(top.notification.notificationID) }
                             EmailDetailScreen(top.notification, navigator)
@@ -693,6 +694,14 @@ private fun NotificationRow(notification: AccountNotification, divided: Boolean,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                notification.priorityName?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (notification.priority == 2) MaterialTheme.colorScheme.error else secondaryText(),
+                    )
+                }
                 if (isNew) NewTag()
             }
             if (!notification.isEmailNotification) {

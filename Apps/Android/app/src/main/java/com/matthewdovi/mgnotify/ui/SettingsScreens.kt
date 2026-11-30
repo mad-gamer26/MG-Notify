@@ -38,6 +38,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -87,6 +90,8 @@ fun SettingsScreen(model: MGNotifyModel, navigator: Navigator) {
         item {
             GroupedSection {
                 NavigationRow("Notification Sound", model.selectedSoundTitle()) { navigator.push(Screen.Sounds) }
+                RowDivider()
+                NavigationRow("Critical Alerts", if (model.criticalAlerts) "On" else "Off") { navigator.push(Screen.CriticalAlerts) }
                 RowDivider()
                 NavigationRow("Accounts", model.email) { navigator.push(Screen.Accounts) }
                 RowDivider()
@@ -286,4 +291,59 @@ private fun emailHTMLDocument(html: String): String {
         </body>
         </html>
     """.trimIndent()
+}
+
+/** Whether critical notifications (priority 2) break through Do Not Disturb and silent mode here. */
+@Composable
+fun CriticalAlertsScreen(model: MGNotifyModel, navigator: Navigator) {
+    var volume by remember { mutableStateOf(model.criticalVolume) }
+    val dndAccess = remember(model.criticalAlerts) { model.hasDoNotDisturbAccess() }
+    ListScreen("Critical Alerts", navigator) {
+        item {
+            GroupedSection(
+                footer = "Notifications sent with priority 2 (critical) play their sound as an alarm, so they're heard in silent mode, at this volume of your alarm volume. When this is off, they arrive as high-priority notifications.",
+            ) {
+                androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 16.dp)) {
+                    SwitchRow("Critical Alerts", model.criticalAlerts, { model.changeCriticalAlerts(it) })
+                }
+                if (model.criticalAlerts) {
+                    RowDivider()
+                    Column(Modifier.padding(RowPadding)) {
+                        Text("Volume", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.clearAndSetSemantics {})
+                        androidx.compose.material3.Slider(
+                            value = volume,
+                            onValueChange = { volume = it },
+                            onValueChangeFinished = { model.saveCriticalVolume(volume); model.previewCritical() },
+                            valueRange = 0.1f..1f,
+                            steps = 8,
+                            modifier = Modifier.semantics {
+                                contentDescription = "Volume"
+                                stateDescription = "${(volume * 100).roundToInt()}%"
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        if (model.criticalAlerts) {
+            item {
+                GroupedSection(
+                    footer = if (dndAccess) {
+                        "MG Notify may come through Do Not Disturb."
+                    } else {
+                        "To come through Do Not Disturb, allow MG Notify in Android's Do Not Disturb access settings."
+                    },
+                ) {
+                    TextRow(if (dndAccess) "Do Not Disturb Access Settings" else "Allow Through Do Not Disturb") { model.openDoNotDisturbAccess() }
+                }
+            }
+        }
+        item {
+            GroupedSection(footer = "Sends a test to every device on this account.") {
+                TextRow("Send a Test Critical Alert") { model.sendTest(2) }
+                RowDivider()
+                TextRow("Send a Test Time-Sensitive Notification") { model.sendTest(1) }
+            }
+        }
+    }
 }

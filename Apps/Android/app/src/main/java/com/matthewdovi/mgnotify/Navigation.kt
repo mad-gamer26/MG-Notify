@@ -10,6 +10,7 @@ sealed interface Screen {
     data object Accounts : Screen
     data object AccountSettings : Screen
     data object About : Screen
+    data object CriticalAlerts : Screen
     data class EmailDetail(val notification: AccountNotification) : Screen
 }
 

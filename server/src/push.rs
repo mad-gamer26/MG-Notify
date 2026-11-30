@@ -13,7 +13,7 @@ use p256::pkcs8::DecodePrivateKey;
 use p256::{PublicKey, SecretKey};
 use rand::RngCore;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 use crate::config::Settings;
 use crate::db::{Db, Device, Notification};
 use crate::events::Hub;
+use crate::priority;
 use crate::util::{iso_now, now_epoch};
 
 pub const EMAIL_PUSH_PREVIEW_BODY: &str = "Open MG Notify to view the full email.";
@@ -206,17 +207,6 @@ impl Fcm {
     }
 }
 
-/// The Android app's notification channel for a sound. Android fixes a
-/// channel's sound when it's created, so the app makes one channel per sound
-/// choice, named exactly like this (NotificationSounds.channelIdForSound).
-pub fn android_channel_id_for_sound(sound: &str) -> String {
-    match sound {
-        "" | "default" => "mg_notify".into(),
-        "__none__" => "mg_notify_silent".into(),
-        _ => format!("mg_notify_sound_{}", &hex::encode(Sha256::digest(sound.as_bytes()))[..16]),
-    }
-}
-
 /// Web Push to browsers, with this server's own VAPID key (no Firebase involved).
 pub struct WebPush {
     key: SigningKey,
@@ -355,7 +345,8 @@ impl Pusher {
         }
     }
 
-    /// A visible notification to one device, with the payloads each platform expects.
+    /// A visible notification to one device, with the payloads each platform
+    /// expects. `priority` is what this device gets (see `device_priority`).
     pub async fn send_notification(
         &self,
         device: &Device,
@@ -365,6 +356,7 @@ impl Pusher {
         sound: &str,
         email: bool,
         badge: Option<i64>,
+        priority: i64,
     ) -> Outcome {
         let body = if email { EMAIL_PUSH_PREVIEW_BODY } else { message };
         // notification_id lets an open app tell this push apart from the same
@@ -375,36 +367,18 @@ impl Pusher {
             "notification_id": notification_id,
             "sent_at": iso_now(),
             "email": email,
+            "priority": priority,
         });
         if device.is_android() {
             let Some(fcm) = &self.fcm else { return Outcome::Failed("FCM is not configured".into()) };
             let Some(token) = &device.fcm_token else { return Outcome::Gone("Device has no FCM token".into()) };
-            let mut android_notification = json!({"channel_id": android_channel_id_for_sound(sound)});
-            if sound != "__none__" {
-                android_notification["sound"] = json!("default");
-            }
-            fcm.send(
-                &self.http,
-                json!({
-                    "token": token,
-                    "notification": {"title": title, "body": body},
-                    "data": {"title": title, "message": body, "mg_notify": info.to_string()},
-                    "android": {"priority": "HIGH", "notification": android_notification},
-                }),
-            )
-            .await
+            fcm.send(&self.http, fcm_message(token, title, body, &info, priority)).await
         } else if device.is_web() {
-            self.web.send(&self.http, device, &json!({"title": title, "body": body, "mg_notify": info})).await
+            self.web.send(&self.http, device, &web_payload(title, body, &info, priority)).await
         } else {
             let Some(apns) = &self.apns else { return Outcome::Failed("APNs is not configured".into()) };
-            let mut aps = json!({"alert": {"title": title, "body": body}});
-            if let Some(badge) = badge {
-                aps["badge"] = json!(badge);
-            }
-            if sound != "__none__" {
-                aps["sound"] = json!(sound);
-            }
-            apns.send(&self.http, device, json!({"aps": aps, "mg_notify": info}), "alert", "10").await
+            let (payload, apns_priority) = apns_payload(title, body, sound, badge, priority, device.critical_volume, &info);
+            apns.send(&self.http, device, payload, "alert", apns_priority).await
         }
     }
 
@@ -433,6 +407,53 @@ impl Pusher {
     }
 }
 
+/// The priority one device gets: critical only where Critical Alerts are on
+/// (browsers just keep it on screen); time-sensitive elsewhere.
+pub fn device_priority(requested: i64, device: &Device, critical_allowed: bool) -> i64 {
+    if requested == priority::CRITICAL && !device.is_web() && !(device.critical_alerts && critical_allowed) {
+        priority::TIME_SENSITIVE
+    } else {
+        requested
+    }
+}
+
+/// The APNs payload and apns-priority for a visible notification.
+pub fn apns_payload(title: &str, body: &str, sound: &str, badge: Option<i64>, priority: i64, critical_volume: f64, info: &Value) -> (Value, &'static str) {
+    let level = match priority {
+        p if p < 0 => "passive",
+        priority::TIME_SENSITIVE => "time-sensitive",
+        priority::CRITICAL => "critical",
+        _ => "active",
+    };
+    let mut aps = json!({"alert": {"title": title, "body": body}, "interruption-level": level});
+    if let Some(badge) = badge {
+        aps["badge"] = json!(badge);
+    }
+    if priority == priority::CRITICAL {
+        // Plays even on silent, at the volume the device chose (its sound, or iOS's).
+        let name = if sound == "__none__" { "default" } else { sound };
+        aps["sound"] = json!({"critical": 1, "name": name, "volume": critical_volume.clamp(0.0, 1.0)});
+    } else if priority >= priority::NORMAL && sound != "__none__" {
+        aps["sound"] = json!(sound);
+    }
+    (json!({"aps": aps, "mg_notify": info}), if priority < 0 { "5" } else { "10" })
+}
+
+/// FCM: data only, so the Android app always builds the notification itself
+/// (on the channel for its priority); apps before priorities do the same with it.
+pub fn fcm_message(token: &str, title: &str, body: &str, info: &Value, priority: i64) -> Value {
+    json!({
+        "token": token,
+        "data": {"title": title, "message": body, "mg_notify": info.to_string(), "priority": priority.to_string()},
+        "android": {"priority": if priority < 0 { "NORMAL" } else { "HIGH" }},
+    })
+}
+
+/// What the service worker gets: it stays quiet for low, and keeps critical on screen.
+pub fn web_payload(title: &str, body: &str, info: &Value, priority: i64) -> Value {
+    json!({"title": title, "body": body, "mg_notify": info, "priority": priority})
+}
+
 /// Stores a notification and pushes it to all of the account's devices at once.
 pub async fn deliver_to_account(
     db: &Arc<Db>,
@@ -444,6 +465,7 @@ pub async fn deliver_to_account(
     sound: &str,
     email: bool,
     html: Option<String>,
+    priority: i64,
 ) -> Result<Value, rusqlite::Error> {
     let devices = db.devices_for_account(account_id)?;
     let notification = Notification {
@@ -456,31 +478,39 @@ pub async fn deliver_to_account(
         apns_id: None,
         email,
         html,
-        seen: false,
+        // Lowest: in the list only, so it doesn't count as unread.
+        seen: priority == priority::LOWEST,
+        priority,
     };
     db.add_notification(&notification)?;
     hub.account(account_id, "notification", json!({"notification": notification.json()}));
-    if devices.is_empty() {
+    if devices.is_empty() || priority == priority::LOWEST {
         return Ok(json!({"delivered": 0, "devices": [], "stored": true}));
+    }
+    let critical_allowed = priority != priority::CRITICAL || priority::allow_critical(account_id, now_epoch());
+    if !critical_allowed {
+        tracing::warn!("Account {account_id} is over {} critical notifications an hour: sending as time-sensitive", priority::CRITICAL_PER_HOUR);
     }
     let notification_id = notification.notification_id.as_str();
     let sends = devices.iter().map(|device| {
         let device_sound = if device.notification_sound.is_empty() { sound.to_string() } else { device.notification_sound.clone() };
         // iOS shows the device's unread total (all its accounts) on the app icon.
         let badge = if device.badges && !device.is_android() && !device.is_web() { db.device_badge(&device.device_id).ok() } else { None };
+        let device_priority = device_priority(priority, device, critical_allowed);
         async move {
-            let outcome = pusher.send_notification(device, notification_id, title, message, &device_sound, email, badge).await;
-            (device, device_sound, outcome)
+            let outcome = pusher.send_notification(device, notification_id, title, message, &device_sound, email, badge, device_priority).await;
+            (device, device_sound, device_priority, outcome)
         }
     });
     let mut results = Vec::new();
     let mut apns_ids = Vec::new();
     let mut delivered = 0;
-    for (device, device_sound, outcome) in join_all(sends).await {
+    for (device, device_sound, device_priority, outcome) in join_all(sends).await {
         let mut entry = json!({
             "device_id": device.device_id,
             "device_name": device.device_name,
             "sound": device_sound,
+            "priority": device_priority,
             "apns_id": null,
             "fcm_name": null,
             "status": "sent",
@@ -593,10 +623,41 @@ mod tests {
     }
 
     #[test]
-    fn android_channels_match_the_app() {
-        assert_eq!(android_channel_id_for_sound("default"), "mg_notify");
-        assert_eq!(android_channel_id_for_sound("__none__"), "mg_notify_silent");
-        // What the Android app created for Chime.wav on the emulator.
-        assert_eq!(android_channel_id_for_sound("Chime.wav"), "mg_notify_sound_93aa41a7cdfd85d4");
+    fn apns_payloads_by_priority() {
+        let info = json!({"notification_id": "n"});
+        let (low, p) = apns_payload("T", "B", "Chime.caf", Some(3), -1, 1.0, &info);
+        assert_eq!((low["aps"]["interruption-level"].as_str(), p), (Some("passive"), "5"));
+        assert!(low["aps"].get("sound").is_none());
+        let (normal, p) = apns_payload("T", "B", "Chime.caf", None, 0, 1.0, &info);
+        assert_eq!((normal["aps"]["interruption-level"].as_str(), normal["aps"]["sound"].as_str(), p), (Some("active"), Some("Chime.caf"), "10"));
+        let (ts, _) = apns_payload("T", "B", "__none__", None, 1, 1.0, &info);
+        assert_eq!(ts["aps"]["interruption-level"], "time-sensitive");
+        assert!(ts["aps"].get("sound").is_none());
+        let (critical, _) = apns_payload("T", "B", "__none__", None, 2, 0.4, &info);
+        assert_eq!(critical["aps"]["interruption-level"], "critical");
+        assert_eq!(critical["aps"]["sound"], json!({"critical": 1, "name": "default", "volume": 0.4}));
+        assert_eq!(critical["mg_notify"], info);
     }
+
+    #[test]
+    fn critical_only_where_turned_on() {
+        let mut phone = Device { platform: "ios".into(), ..Default::default() };
+        assert_eq!(device_priority(2, &phone, true), 1);
+        phone.critical_alerts = true;
+        assert_eq!(device_priority(2, &phone, true), 2);
+        assert_eq!(device_priority(2, &phone, false), 1, "over the hourly limit");
+        assert_eq!(device_priority(1, &phone, true), 1);
+        let browser = Device { platform: "web".into(), ..Default::default() };
+        assert_eq!(device_priority(2, &browser, true), 2);
+    }
+
+    #[test]
+    fn fcm_is_data_only() {
+        let m = fcm_message("tok", "T", "B", &json!({"a": 1}), -1);
+        assert!(m.get("notification").is_none());
+        assert_eq!(m["data"]["priority"], "-1");
+        assert_eq!(m["android"]["priority"], "NORMAL");
+        assert_eq!(m["data"]["title"], "T");
+    }
+
 }

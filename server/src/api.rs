@@ -18,6 +18,7 @@ use crate::config::Settings;
 use crate::db::{Account, Db, Device, Session};
 use crate::email::{self, EmailSender};
 use crate::events::Hub;
+use crate::priority;
 use crate::push::{self, Pusher};
 use crate::util::{self, PasswordCheck, epoch_from_iso, iso_now, now_epoch};
 
@@ -509,6 +510,9 @@ struct DeviceRegistration {
     /// Sent by apps that keep their badge up to date; older apps don't, and get no badge numbers.
     #[serde(default)]
     badges: bool,
+    /// Critical Alerts on this device; left as they were when not sent.
+    critical_alerts: Option<bool>,
+    critical_volume: Option<f64>,
 }
 
 fn default_environment() -> String {
@@ -543,8 +547,19 @@ async fn register_device(
         last_ip_address: client_ip(&headers, peer),
         last_seen: iso_now(),
         badges: request.badges,
+        critical_volume: 1.0,
         ..Default::default()
     };
+    if let Some(existing) = state.db.device(&account.account_id, &request.device_id)? {
+        device.critical_alerts = existing.critical_alerts;
+        device.critical_volume = existing.critical_volume;
+    }
+    if let Some(on) = request.critical_alerts {
+        device.critical_alerts = on;
+    }
+    if let Some(volume) = request.critical_volume {
+        device.critical_volume = check_volume(volume)?;
+    }
     match platform.as_str() {
         "android" => {
             let token = request.fcm_token.as_deref().map(str::trim).unwrap_or("");
@@ -602,6 +617,35 @@ async fn device_sound(State(state): Shared, headers: HeaderMap, Body(request): B
     let device = state
         .db
         .set_device_sound(&account.account_id, &request.device_id, &util::normalize_sound(&request.notification_sound))?
+        .ok_or_else(|| ApiError::new(404, "Device not found"))?;
+    state.hub.account(&account.account_id, "devices_updated", json!({}));
+    Ok(Json(json!({"device": device.json()})))
+}
+
+#[derive(Deserialize)]
+struct CriticalRequest {
+    device_id: String,
+    critical_alerts: bool,
+    critical_volume: Option<f64>,
+}
+
+fn check_volume(volume: f64) -> Result<f64, ApiError> {
+    if (0.0..=1.0).contains(&volume) { Ok(volume) } else { Err(ApiError::new(422, "critical_volume must be from 0 to 1")) }
+}
+
+/// POST /devices/critical: whether critical notifications break through
+/// silent mode and Focus on this device, and how loud they are.
+async fn device_critical(State(state): Shared, headers: HeaderMap, Body(request): Body<CriticalRequest>) -> ApiResult {
+    min_length(&request.device_id, 1, "device_id")?;
+    let (account, _) = require_verified_session(&state, &headers).await?;
+    let existing = state.db.device(&account.account_id, &request.device_id)?.ok_or_else(|| ApiError::new(404, "Device not found"))?;
+    if existing.is_web() {
+        return Err(ApiError::new(400, "Browsers can't play critical alerts"));
+    }
+    let volume = match request.critical_volume { Some(v) => check_volume(v)?, None => existing.critical_volume };
+    let device = state
+        .db
+        .set_device_critical(&account.account_id, &request.device_id, request.critical_alerts, volume)?
         .ok_or_else(|| ApiError::new(404, "Device not found"))?;
     state.hub.account(&account.account_id, "devices_updated", json!({}));
     Ok(Json(json!({"device": device.json()})))
@@ -768,17 +812,24 @@ struct AccountNotifyRequest {
     message: String,
     #[serde(default = "default_sound")]
     sound: String,
+    #[serde(default, deserialize_with = "util::string_or_number")]
+    priority: Option<String>,
+}
+
+fn parse_priority(value: Option<&str>) -> Result<i64, ApiError> {
+    priority::parse(value).map_err(|e| ApiError::new(422, e))
 }
 
 async fn account_notify(State(state): Shared, headers: HeaderMap, Body(request): Body<AccountNotifyRequest>) -> ApiResult {
     min_length(&request.title, 1, "title")?;
     min_length(&request.message, 1, "message")?;
+    let level = parse_priority(request.priority.as_deref())?;
     let (account, _) = require_verified_session(&state, &headers).await?;
     let delivery = push::deliver_to_account(
-        &state.db, &state.pusher, &state.hub, &account.account_id, &request.title, &request.message, &request.sound, false, None,
+        &state.db, &state.pusher, &state.hub, &account.account_id, &request.title, &request.message, &request.sound, false, None, level,
     )
     .await?;
-    Ok(Json(json!({"status": "sent", "title": request.title, "message": request.message, "delivery": delivery})))
+    Ok(Json(json!({"status": "sent", "title": request.title, "message": request.message, "priority": level, "delivery": delivery})))
 }
 
 #[derive(Deserialize)]
@@ -789,6 +840,9 @@ struct NotifyRequest {
     title: String,
     #[serde(default = "default_sound")]
     sound: String,
+    /// -2 to 2, or a name (see priority.rs).
+    #[serde(default, deserialize_with = "util::string_or_number")]
+    priority: Option<String>,
 }
 
 fn default_title() -> String {
@@ -798,6 +852,7 @@ fn default_title() -> String {
 /// GET /notify?key=...&msg=... (and the same fields as a POST body): sends
 /// to the account of every valid key in a comma-separated list.
 async fn notify(state: &AppState, request: NotifyRequest) -> ApiResult {
+    let level = parse_priority(request.priority.as_deref())?;
     let requested: Vec<&str> = request.key.split(',').map(str::trim).filter(|k| !k.is_empty()).collect();
     let mut valid = Vec::new();
     let mut ignored = Vec::new();
@@ -822,7 +877,7 @@ async fn notify(state: &AppState, request: NotifyRequest) -> ApiResult {
         }
         state.db.touch_api_key(&key.key_id)?;
         let delivery = push::deliver_to_account(
-            &state.db, &state.pusher, &state.hub, &key.account_id, &request.title, &request.msg, &request.sound, false, None,
+            &state.db, &state.pusher, &state.hub, &key.account_id, &request.title, &request.msg, &request.sound, false, None, level,
         )
         .await?;
         deliveries.push(json!({"account_id": key.account_id, "delivery": delivery}));
@@ -833,12 +888,13 @@ async fn notify(state: &AppState, request: NotifyRequest) -> ApiResult {
     }
     if deliveries.len() == 1 && requested.len() == 1 {
         let delivery = deliveries.pop().map(|d| d["delivery"].clone()).unwrap_or(Value::Null);
-        return Ok(Json(json!({"status": "sent", "title": request.title, "message": request.msg, "delivery": delivery})));
+        return Ok(Json(json!({"status": "sent", "title": request.title, "message": request.msg, "priority": level, "delivery": delivery})));
     }
     Ok(Json(json!({
         "status": "sent",
         "title": request.title,
         "message": request.msg,
+        "priority": level,
         "requested_keys": requested.len(),
         "valid_keys": valid.len(),
         "ignored_keys": ignored,
@@ -956,7 +1012,7 @@ pub async fn process_inbound_email(state: &AppState, item: &Value) -> Result<Inb
             continue;
         }
         state.db.touch_api_key(&key.key_id)?;
-        push::deliver_to_account(&state.db, &state.pusher, &state.hub, &key.account_id, &title, &message, "default", true, Some(html.clone()))
+        push::deliver_to_account(&state.db, &state.pusher, &state.hub, &key.account_id, &title, &message, "default", true, Some(html.clone()), priority::NORMAL)
             .await?;
         delivered += 1;
     }
@@ -1015,6 +1071,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/devices/register", post(register_device))
         .route("/devices", get(list_devices))
         .route("/devices/sound", post(device_sound))
+        .route("/devices/critical", post(device_critical))
         .route("/devices/sign-out-all", post(sign_out_other_devices))
         .route("/devices/sign-out-other", post(sign_out_other_devices))
         .route("/devices/{device_id}", delete(remove_device))

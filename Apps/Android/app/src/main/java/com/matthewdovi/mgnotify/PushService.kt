@@ -43,13 +43,15 @@ object IncomingPush {
     fun handle(context: Context, title: String?, body: String?, payloadText: String?) {
         val payload = payloadText?.let { runCatching { JSONObject(it) }.getOrNull() }
         val isEvent = payload?.optString("event").orEmpty().isNotEmpty()
-        if (!isEvent && (title != null || body != null)) {
+        val priority = payload?.optInt("priority", 0) ?: 0
+        // Lowest priority is for the list only.
+        if (!isEvent && priority > -2 && (title != null || body != null)) {
             val model = context.mgNotifyModel
             if (model.isInForeground) {
                 // The app is open: speak it and play its sound instead of showing it.
                 Handler(Looper.getMainLooper()).post { model.announcePush(payload, title.orEmpty(), body.orEmpty()) }
             } else {
-                show(context, title.orEmpty(), body.orEmpty(), payload)
+                show(context, title.orEmpty(), body.orEmpty(), payload, priority)
             }
         }
         Handler(Looper.getMainLooper()).post {
@@ -58,7 +60,7 @@ object IncomingPush {
         }
     }
 
-    private fun show(context: Context, title: String, body: String, payload: JSONObject?) {
+    private fun show(context: Context, title: String, body: String, payload: JSONObject?, priority: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -77,15 +79,30 @@ object IncomingPush {
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val notification = NotificationCompat.Builder(context, NotificationSounds.channelIdForSound(selectedSound))
+        val model = context.mgNotifyModel
+        val critical = priority >= 2 && model.criticalAlerts
+        val channel = when {
+            critical -> NotificationSounds.CRITICAL_CHANNEL_ID
+            priority < 0 -> NotificationSounds.LOW_CHANNEL_ID
+            else -> NotificationSounds.channelIdForSound(selectedSound)
+        }
+        val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(
+                when {
+                    priority >= 1 -> NotificationCompat.PRIORITY_MAX
+                    priority < 0 -> NotificationCompat.PRIORITY_LOW
+                    else -> NotificationCompat.PRIORITY_HIGH
+                },
+            )
+            .apply { if (critical) setCategory(NotificationCompat.CATEGORY_ALARM) }
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .build()
         NotificationManagerCompat.from(context).notify(requestCode, notification)
+        if (critical) NotificationSounds.playCritical(context, selectedSound, model.criticalVolume)
     }
 }

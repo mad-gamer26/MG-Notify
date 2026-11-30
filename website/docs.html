@@ -41,6 +41,7 @@
             <li><a href="#email">Email to notification</a></li>
             <li><a href="#apps">The apps</a></li>
             <li><a href="#browser">Browser notifications</a></li>
+            <li><a href="#priorities">Priorities</a></li>
             <li><a href="#sounds">Notification sounds</a></li>
             <li><a href="#account">Your account, devices and keys</a></li>
             <li><a href="#api">API reference</a></li>
@@ -77,6 +78,7 @@
                     <tr><th scope="row"><code>key</code></th><td>Yes</td><td>Your API key. Several keys separated by commas send to every account they belong to, once each.</td></tr>
                     <tr><th scope="row"><code>msg</code></th><td>Yes</td><td>The message text.</td></tr>
                     <tr><th scope="row"><code>title</code></th><td>No</td><td>The notification's title. Defaults to "MG Notify".</td></tr>
+                    <tr><th scope="row"><code>priority</code></th><td>No</td><td>How urgently it's delivered, from <code>-2</code> to <code>2</code> as in Prowl, or by name: <code>lowest</code>, <code>low</code>, <code>normal</code>, <code>time-sensitive</code> or <code>critical</code>. Defaults to normal. See <a href="#priorities">priorities</a>.</td></tr>
                     <tr><th scope="row"><code>sound</code></th><td>No</td><td>Accepted for older scripts. Each device plays the sound chosen in its app (see <a href="#sounds">sounds</a>).</td></tr>
                 </tbody>
             </table>
@@ -189,6 +191,31 @@ urllib.request.urlopen(request)</code></pre>
         <p>If you've blocked notifications for this site, allow them again in your browser's site settings (usually the icon to the left of the address).</p>
     </section>
 
+    <section aria-labelledby="priorities">
+        <h2 id="priorities">Priorities</h2>
+        <p>Add <code>priority</code> to say how a notification should reach you. Numbers are the same as Prowl's, so Prowl scripts work unchanged.</p>
+        <div class="table-wrap">
+            <table>
+                <caption class="visually-hidden">Notification priorities</caption>
+                <thead><tr><th scope="col">Priority</th><th scope="col">Name</th><th scope="col">What happens</th></tr></thead>
+                <tbody>
+                    <tr><th scope="row"><code>-2</code></th><td><code>lowest</code></td><td>Kept in your notification list only. Nothing pops up or plays, and it doesn't count as unread.</td></tr>
+                    <tr><th scope="row"><code>-1</code></th><td><code>low</code></td><td>Delivered quietly: no sound, and the screen stays off. On iPhone it goes straight to Notification Center.</td></tr>
+                    <tr><th scope="row"><code>0</code></th><td><code>normal</code></td><td>A normal notification with your device's sound. The default.</td></tr>
+                    <tr><th scope="row"><code>1</code></th><td><code>time-sensitive</code></td><td>Breaks through Focus and notification summaries on iPhone, as a time-sensitive notification, and arrives at high priority on Android. Silent mode still applies.</td></tr>
+                    <tr><th scope="row"><code>2</code></th><td><code>critical</code></td><td>For emergencies. On a device with Critical Alerts turned on it plays even in silent mode and Focus (on Android, through Do Not Disturb), at the volume you chose. Devices without it get it as time-sensitive. In a browser it stays on screen until you dismiss it.</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>Critical Alerts are off until you turn them on for each device, in the app under Settings, Critical Alerts. You can also set their volume there. An account can send up to 30 critical notifications an hour; any more arrive as time-sensitive. Email notifications are always normal.</p>
+        <pre tabindex="0"><code>curl -G https://notify.mad-gamer.com/api/notify \
+  --data-urlencode "key=YOUR_KEY" \
+  --data-urlencode "title=Freezer" \
+  --data-urlencode "msg=The garage freezer is at 12°C" \
+  --data-urlencode "priority=critical"</code></pre>
+        <p>The response and each notification in your list include <code>priority</code> as a number. In the delivery details, each device's <code>priority</code> is what it actually got.</p>
+    </section>
+
     <section aria-labelledby="sounds">
         <h2 id="sounds">Notification sounds</h2>
         <p>On this website, choose a sound under <a href="/app.html#browser">Browser notifications</a> in your dashboard: Chime, No sound, or sounds you add from your computer or phone (30 seconds or less, kept in that browser only). It plays when a notification arrives while the site is open. When the site is closed, browsers always use your system's notification sound.</p>
@@ -242,7 +269,7 @@ urllib.request.urlopen(request)</code></pre>
                     <tr><th scope="row"><code>POST /account/change-email</code></th><td>Session</td><td><code>{"new_email", "password"}</code>.</td></tr>
                     <tr><th scope="row"><code>POST /account/change-password</code></th><td>Session</td><td><code>{"current_password", "new_password"}</code>. Signs out every device.</td></tr>
                     <tr><th scope="row"><code>POST /account/delete</code></th><td>Session</td><td><code>{"password"}</code>. Deletes the account and everything in it.</td></tr>
-                    <tr><th scope="row"><code>POST /account/notify</code></th><td>Verified</td><td><code>{"title", "message"}</code>. Sends to your own devices.</td></tr>
+                    <tr><th scope="row"><code>POST /account/notify</code></th><td>Verified</td><td><code>{"title", "message"}</code>, and optionally <code>priority</code>. Sends to your own devices.</td></tr>
                     <tr><th scope="row"><code>GET /notifications</code></th><td>Verified</td><td>Your notifications, newest first, each with <code>seen</code>, plus <code>unread_count</code>.</td></tr>
                     <tr><th scope="row"><code>POST /notifications/mark-seen</code></th><td>Verified</td><td>Marks notifications seen: <code>{"notification_ids": [...]}</code>, or <code>{}</code> for all. Returns <code>marked</code>, <code>unread_count</code> and <code>badge</code> (this device's unread total across its accounts, or null).</td></tr>
                     <tr><th scope="row"><code>DELETE /notifications/ID</code></th><td>Verified</td><td>Deletes one notification.</td></tr>
@@ -252,8 +279,9 @@ urllib.request.urlopen(request)</code></pre>
                     <tr><th scope="row"><code>POST /api-keys/delete</code></th><td>Verified</td><td><code>{"key_id"}</code>.</td></tr>
                     <tr><th scope="row"><code>POST /api-keys/delete-all</code></th><td>Verified</td><td>Deletes every key.</td></tr>
                     <tr><th scope="row"><code>GET /devices</code></th><td>Verified</td><td>Your devices.</td></tr>
-                    <tr><th scope="row"><code>POST /devices/register</code></th><td>Session</td><td>Registers this device for pushes: <code>device_id</code>, <code>device_name</code>, <code>platform</code> (<code>ios</code>, <code>android</code> or <code>web</code>), and <code>apns_token</code> with <code>apns_environment</code>, <code>fcm_token</code>, or <code>web_push</code> (a browser push subscription) to match. Optional <code>notification_sound</code>, and <code>badges: true</code> from apps that keep their badge up to date.</td></tr>
+                    <tr><th scope="row"><code>POST /devices/register</code></th><td>Session</td><td>Registers this device for pushes: <code>device_id</code>, <code>device_name</code>, <code>platform</code> (<code>ios</code>, <code>android</code> or <code>web</code>), and <code>apns_token</code> with <code>apns_environment</code>, <code>fcm_token</code>, or <code>web_push</code> (a browser push subscription) to match. Optional <code>notification_sound</code>, <code>badges: true</code> from apps that keep their badge up to date, and <code>critical_alerts</code> and <code>critical_volume</code> (0 to 1; kept as they were when left out).</td></tr>
                     <tr><th scope="row"><code>POST /devices/sound</code></th><td>Verified</td><td><code>{"device_id", "notification_sound"}</code>.</td></tr>
+                    <tr><th scope="row"><code>POST /devices/critical</code></th><td>Verified</td><td><code>{"device_id", "critical_alerts", "critical_volume"}</code>: whether <a href="#priorities">critical notifications</a> break through silent mode on that phone, and how loud (0 to 1). Not for browsers.</td></tr>
                     <tr><th scope="row"><code>DELETE /devices/ID</code></th><td>Session</td><td>Removes a device.</td></tr>
                     <tr><th scope="row"><code>POST /devices/ID/sign-out</code></th><td>Verified</td><td>Signs a device out.</td></tr>
                     <tr><th scope="row"><code>POST /devices/sign-out-other</code></th><td>Verified</td><td>Signs out every device except the one this session registered.</td></tr>

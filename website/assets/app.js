@@ -193,12 +193,21 @@ function receiveNotification(notification) {
     announceNotification(notification);
 }
 
+/** "Critical", "Time-Sensitive", "Low", "Lowest", or "" for normal. */
+function priorityName(notification) {
+    return { 2: "Critical", 1: "Time-Sensitive", "-1": "Low", "-2": "Lowest" }[notification.priority || 0] || "";
+}
+
 function announceNotification(notification) {
     if (document.visibilityState !== "visible") return;
+    const priority = notification.priority || 0;
+    // Lowest goes into the list silently.
+    if (priority <= -2) return;
     const body = notification.email ? "email" : notification.message;
     const text = `${displayTitle(notification)}, ${body}`;
-    MG.announce("New notification: " + (text.length > 400 ? text.slice(0, 400) + "…" : text));
-    MG.playNotificationSound();
+    const kind = priority > 0 ? priorityName(notification) + " notification: " : "New notification: ";
+    MG.announce(kind + (text.length > 400 ? text.slice(0, 400) + "…" : text));
+    if (priority >= 0) MG.playNotificationSound();
 }
 
 function removeNotification(id) {
@@ -351,7 +360,10 @@ function notificationItem(notification) {
     const heading = el("h2", { class: "item-title", id, tabindex: "-1" }, title,
         state.newIds.has(notification.notification_id) ? el("span", { class: "badge new", text: "New" }) : null);
     const date = el("time", { datetime: notification.created_at, text: MG.formatDate(notification.created_at) });
-    const meta = el("p", { class: "item-meta" }, date, notification.email ? el("span", { class: "badge", text: "Email" }) : null);
+    const level = priorityName(notification);
+    const meta = el("p", { class: "item-meta" }, date,
+        level ? el("span", { class: "badge", text: level }) : null,
+        notification.email ? el("span", { class: "badge", text: "Email" }) : null);
     let body = null;
     if (!notification.email) {
         body = el("p", { class: "item-body" });

@@ -146,7 +146,19 @@ data class AccountNotification(
     val html: String?,
     /** False until the notification list has been opened on any device. */
     val seen: Boolean = true,
+    /** -2 to 2 (0 from servers before priorities). */
+    val priority: Int = 0,
 ) {
+    /** "Critical", "Time-Sensitive", "Low", "Lowest", or null for normal. */
+    val priorityName: String?
+        get() = when (priority) {
+            2 -> "Critical"
+            1 -> "Time-Sensitive"
+            -1 -> "Low"
+            -2 -> "Lowest"
+            else -> null
+        }
+
     val isEmailNotification: Boolean get() = email
 
     val displayTitle: String
@@ -214,6 +226,7 @@ data class AccountNotification(
             email = json.optBoolean("email", false),
             html = json.optStringOrNull("html"),
             seen = json.optBoolean("seen", true),
+            priority = json.optInt("priority", 0),
         )
 
         private fun normalizedEmailHeaderText(text: String): String =

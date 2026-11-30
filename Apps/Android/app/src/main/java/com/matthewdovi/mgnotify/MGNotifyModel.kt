@@ -74,6 +74,10 @@ class MGNotifyModel(private val app: Application) {
     var importedSounds by mutableStateOf<List<String>>(emptyList())
         private set
     var selectedSound by mutableStateOf(prefs.getString("selectedSound", null) ?: NotificationSounds.SYSTEM_DEFAULT)
+    /** Critical notifications (priority 2) come through Do Not Disturb and play as an alarm here. */
+    var criticalAlerts by mutableStateOf(prefs.getBoolean("criticalAlerts", false))
+        private set
+    var criticalVolume by mutableStateOf(prefs.getFloat("criticalVolume", 1f))
     var isAuthenticated by mutableStateOf(false)
         private set
     var isBusy by mutableStateOf(false)
@@ -589,6 +593,58 @@ class MGNotifyModel(private val app: Application) {
         }
     }
 
+    fun changeCriticalAlerts(on: Boolean) {
+        criticalAlerts = on
+        prefs.edit { putBoolean("criticalAlerts", on) }
+        announce(if (on) "Critical alerts on" else "Critical alerts off")
+        launch { saveCriticalSetting() }
+    }
+
+    fun saveCriticalVolume(volume: Float) {
+        criticalVolume = volume
+        prefs.edit { putFloat("criticalVolume", volume) }
+        launch { saveCriticalSetting() }
+    }
+
+    /** Whether Android lets critical notifications through Do Not Disturb. */
+    fun hasDoNotDisturbAccess(): Boolean =
+        app.getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted
+
+    fun openDoNotDisturbAccess() {
+        app.startActivity(
+            android.content.Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    /** Plays the critical sound as it would arrive, for choosing the volume. */
+    fun previewCritical() = NotificationSounds.playCritical(app, selectedSound, criticalVolume)
+
+    /** A test notification to every device on this account, at a priority. */
+    fun sendTest(priority: Int) {
+        launch {
+            runRequest {
+                send(
+                    "/account/notify", "POST",
+                    JSONObject()
+                        .put("title", if (priority == 2) "Critical alert test" else "Time-sensitive test")
+                        .put("message", "This is how a ${if (priority == 2) "critical" else "time-sensitive"} notification arrives.")
+                        .put("priority", priority),
+                    authenticated = true,
+                )
+            }
+        }
+    }
+
+    private suspend fun saveCriticalSetting() {
+        val body = JSONObject().put("device_id", deviceID).put("critical_alerts", criticalAlerts).put("critical_volume", criticalVolume.toDouble())
+        for (account in savedAccounts.filter { !isActiveAccount(it) }) {
+            runCatching { send("/devices/critical", "POST", body, authenticated = true, remoteSignOutOn401 = false, sessionTokenOverride = account.sessionToken) }
+        }
+        if (!isAuthenticated || emailVerificationRequired) return
+        runRequest { send("/devices/critical", "POST", body, authenticated = true) }
+    }
+
     private fun deviceSoundBody(): JSONObject = JSONObject()
         .put("device_id", deviceID)
         .put("notification_sound", selectedSound)
@@ -930,7 +986,7 @@ class MGNotifyModel(private val app: Application) {
                     notifications = listOf(notification) + notifications
                     if (!notification.seen) newNotificationIDs = newNotificationIDs + notification.notificationID
                 }
-                announceNotification(notification.accountID(token), notification.notificationID, notification.displayTitle, notification.message, notification.email)
+                announceNotification(notification.accountID(token), notification.notificationID, notification.displayTitle, notification.message, notification.email, notification.priority)
             }
             "notification_deleted" -> if (active) {
                 val id = data.optString("notification_id")
@@ -1028,7 +1084,7 @@ class MGNotifyModel(private val app: Application) {
         val displayTitle = AccountNotification("", title, body, "", email, null).displayTitle
         val pushAccountID = payload?.optString("account_id")?.takeIf { it.isNotEmpty() } ?: accountID
         val id = payload?.optString("notification_id")?.takeIf { it.isNotEmpty() }
-        announceNotification(pushAccountID, id, displayTitle, body, email)
+        announceNotification(pushAccountID, id, displayTitle, body, email, payload?.optInt("priority", 0) ?: 0)
     }
 
     /**
@@ -1037,8 +1093,10 @@ class MGNotifyModel(private val app: Application) {
      * are signed in) and its sound played, instead of showing a notification.
      * Each one is announced once, however it arrived.
      */
-    private fun announceNotification(forAccountID: String, notificationID: String?, title: String, message: String, email: Boolean) {
+    private fun announceNotification(forAccountID: String, notificationID: String?, title: String, message: String, email: Boolean, priority: Int = 0) {
         if (!isInForeground) return
+        // Lowest goes into the list silently.
+        if (priority <= -2) return
         if (notificationID != null) {
             if (!announcedNotificationIDs.add(notificationID)) return
             if (announcedNotificationIDs.size > 200) announcedNotificationIDs.remove(announcedNotificationIDs.first())
@@ -1048,8 +1106,16 @@ class MGNotifyModel(private val app: Application) {
         } else {
             ""
         }
-        announce("New notification$where: $title, ${if (email) "email" else message}")
-        playNotificationSound()
+        val kind = when (priority) {
+            2 -> "Critical notification"
+            1 -> "Time-sensitive notification"
+            else -> "New notification"
+        }
+        announce("$kind$where: $title, ${if (email) "email" else message}")
+        when {
+            priority >= 2 && criticalAlerts -> previewCritical()
+            priority >= 0 -> playNotificationSound()
+        }
     }
 
     // Android 16 deprecates announcement events in favour of live regions,

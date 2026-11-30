@@ -514,7 +514,7 @@ async fn test_send(State(state): Shared, ConnectInfo(peer): ConnectInfo<SocketAd
         return Err(ApiError::new(422, "Type a message to send."));
     }
     let title = if title.is_empty() { "MG Notify".to_owned() } else { title };
-    let result = crate::push::deliver_to_account(&state.db, &state.pusher, &state.hub, &id, &title, &message, "default", false, None).await?;
+    let result = crate::push::deliver_to_account(&state.db, &state.pusher, &state.hub, &id, &title, &message, "default", false, None, crate::priority::NORMAL).await?;
     audit(&who(&headers, peer), format!("sent a test notification to {}", a.email));
     let delivered = result["delivered"].as_i64().unwrap_or(0);
     let devices = result["devices"].as_array().map_or(0, Vec::len);

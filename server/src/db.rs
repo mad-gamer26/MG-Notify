@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS devices (
     last_ip_address TEXT NOT NULL DEFAULT '',
     last_seen TEXT NOT NULL DEFAULT '',
     badges INTEGER NOT NULL DEFAULT 0,
+    critical_alerts INTEGER NOT NULL DEFAULT 0,
+    critical_volume REAL NOT NULL DEFAULT 1.0,
     PRIMARY KEY (account_id, device_id)
 );
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -82,7 +84,8 @@ CREATE TABLE IF NOT EXISTS notifications (
     apns_id TEXT,
     email INTEGER NOT NULL DEFAULT 0,
     html TEXT,
-    seen INTEGER NOT NULL DEFAULT 1
+    seen INTEGER NOT NULL DEFAULT 1,
+    priority INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS notifications_account ON notifications(account_id, created_at);
 CREATE TABLE IF NOT EXISTS inbound_email_messages (
@@ -140,6 +143,10 @@ pub struct Device {
     pub last_seen: String,
     /// The app keeps its badge up to date (marks notifications seen), so it gets badge numbers.
     pub badges: bool,
+    /// Critical notifications break through silent mode and Focus here (off until turned on).
+    pub critical_alerts: bool,
+    /// Their volume, 0 to 1.
+    pub critical_volume: f64,
 }
 
 impl Device {
@@ -172,6 +179,10 @@ impl Device {
             map.insert("apns_environment".into(), json!(self.apns_environment));
             map.insert("notification_sound".into(), json!(self.notification_sound));
         }
+        if !self.is_web() {
+            map.insert("critical_alerts".into(), json!(self.critical_alerts));
+            map.insert("critical_volume".into(), json!(self.critical_volume));
+        }
         item
     }
 
@@ -191,6 +202,8 @@ impl Device {
             last_ip_address: row.get("last_ip_address")?,
             last_seen: row.get("last_seen")?,
             badges: row.get("badges")?,
+            critical_alerts: row.get("critical_alerts")?,
+            critical_volume: row.get("critical_volume")?,
         })
     }
 }
@@ -240,6 +253,8 @@ pub struct Notification {
     pub html: Option<String>,
     /// False until the notification list has been opened on any device.
     pub seen: bool,
+    /// -2 to 2 (see priority.rs).
+    pub priority: i64,
 }
 
 impl Notification {
@@ -255,6 +270,7 @@ impl Notification {
             "email": self.email,
             "html": self.html,
             "seen": self.seen,
+            "priority": self.priority,
         })
     }
 }
@@ -290,6 +306,20 @@ impl Db {
             conn.query_row("SELECT COUNT(*) FROM pragma_table_info('devices') WHERE name = 'badges'", [], |r| r.get::<_, i64>(0))? > 0;
         if !has_badges {
             conn.execute_batch("ALTER TABLE devices ADD COLUMN badges INTEGER NOT NULL DEFAULT 0")?;
+        }
+        // Priorities (2026-11): notifications and devices made before them.
+        let has_column = |table: &str, column: &str| -> rusqlite::Result<bool> {
+            conn.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"), [], |r| r.get::<_, i64>(0))
+                .map(|n| n > 0)
+        };
+        if !has_column("notifications", "priority")? {
+            conn.execute_batch("ALTER TABLE notifications ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")?;
+        }
+        if !has_column("devices", "critical_alerts")? {
+            conn.execute_batch(
+                "ALTER TABLE devices ADD COLUMN critical_alerts INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE devices ADD COLUMN critical_volume REAL NOT NULL DEFAULT 1.0",
+            )?;
         }
         conn.execute_batch("CREATE INDEX IF NOT EXISTS notifications_unseen ON notifications(account_id) WHERE seen = 0")?;
         Ok(Self { conn: Mutex::new(conn) })
@@ -458,17 +488,20 @@ impl Db {
     pub fn upsert_device(&self, d: &Device) -> DbResult<()> {
         self.conn().execute(
             "INSERT INTO devices (account_id, device_id, device_name, platform, apns_token, apns_environment, fcm_token,
-                                  web_endpoint, web_p256dh, web_auth, notification_sound, last_ip_address, last_seen, badges)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                                  web_endpoint, web_p256dh, web_auth, notification_sound, last_ip_address, last_seen, badges,
+                                  critical_alerts, critical_volume)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT (account_id, device_id) DO UPDATE SET
                 device_name = excluded.device_name, platform = excluded.platform, apns_token = excluded.apns_token,
                 apns_environment = excluded.apns_environment, fcm_token = excluded.fcm_token,
                 web_endpoint = excluded.web_endpoint, web_p256dh = excluded.web_p256dh, web_auth = excluded.web_auth,
                 notification_sound = excluded.notification_sound, last_ip_address = excluded.last_ip_address,
-                last_seen = excluded.last_seen, badges = excluded.badges",
+                last_seen = excluded.last_seen, badges = excluded.badges,
+                critical_alerts = excluded.critical_alerts, critical_volume = excluded.critical_volume",
             params![
                 d.account_id, d.device_id, d.device_name, d.platform, d.apns_token, d.apns_environment, d.fcm_token,
-                d.web_endpoint, d.web_p256dh, d.web_auth, d.notification_sound, d.last_ip_address, d.last_seen, d.badges
+                d.web_endpoint, d.web_p256dh, d.web_auth, d.notification_sound, d.last_ip_address, d.last_seen, d.badges,
+                d.critical_alerts, d.critical_volume
             ],
         )?;
         Ok(())
@@ -506,6 +539,14 @@ impl Db {
         let changed = self.conn().execute(
             "UPDATE devices SET notification_sound = ?3, last_seen = ?4 WHERE account_id = ?1 AND device_id = ?2",
             params![account_id, device_id, sound, iso_now()],
+        )?;
+        if changed == 0 { Ok(None) } else { self.device(account_id, device_id) }
+    }
+
+    pub fn set_device_critical(&self, account_id: &str, device_id: &str, on: bool, volume: f64) -> DbResult<Option<Device>> {
+        let changed = self.conn().execute(
+            "UPDATE devices SET critical_alerts = ?3, critical_volume = ?4, last_seen = ?5 WHERE account_id = ?1 AND device_id = ?2",
+            params![account_id, device_id, on, volume, iso_now()],
         )?;
         if changed == 0 { Ok(None) } else { self.device(account_id, device_id) }
     }
@@ -624,9 +665,9 @@ impl Db {
 
     pub fn add_notification(&self, n: &Notification) -> DbResult<()> {
         self.conn().execute(
-            "INSERT INTO notifications (notification_id, account_id, title, message, created_at, status, apns_id, email, html, seen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![n.notification_id, n.account_id, n.title, n.message, n.created_at, n.status, n.apns_id, n.email, n.html, n.seen],
+            "INSERT INTO notifications (notification_id, account_id, title, message, created_at, status, apns_id, email, html, seen, priority)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![n.notification_id, n.account_id, n.title, n.message, n.created_at, n.status, n.apns_id, n.email, n.html, n.seen, n.priority],
         )?;
         Ok(())
     }
@@ -643,7 +684,7 @@ impl Db {
     pub fn notifications_for_account(&self, account_id: &str) -> DbResult<Vec<Notification>> {
         let conn = self.conn();
         let mut statement = conn.prepare(
-            "SELECT notification_id, account_id, title, message, created_at, status, apns_id, email, html, seen
+            "SELECT notification_id, account_id, title, message, created_at, status, apns_id, email, html, seen, priority
              FROM notifications WHERE account_id = ?1 ORDER BY created_at DESC, rowid ASC",
         )?;
         statement
@@ -659,6 +700,7 @@ impl Db {
                     email: row.get(7)?,
                     html: row.get(8)?,
                     seen: row.get(9)?,
+                    priority: row.get(10)?,
                 })
             })?
             .collect()

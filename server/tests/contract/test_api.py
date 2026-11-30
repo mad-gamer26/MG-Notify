@@ -240,6 +240,7 @@ class NotificationTests(ContractTest):
             "status": "sent",
             "title": "Server alert",
             "message": "Disk at 91%",
+            "priority": 0,
             "delivery": {"delivered": 0, "devices": [], "stored": True},
         })
         self.assertEqual(self.expect(self.notify(key, "No title"), 200)["title"], "MG Notify")
@@ -247,7 +248,7 @@ class NotificationTests(ContractTest):
         items = self.expect(request("GET", "/notifications", token=token), 200)["notifications"]
         self.assertEqual(len(items), 2)
         alert = next(item for item in items if item["title"] == "Server alert")
-        self.assertEqual(set(alert), {"notification_id", "account_id", "title", "message", "created_at", "status", "apns_id", "email", "html", "seen"})
+        self.assertEqual(set(alert), {"notification_id", "account_id", "title", "message", "created_at", "status", "apns_id", "email", "html", "seen", "priority"})
         self.assertFalse(alert["seen"])
         self.assertEqual(alert["account_id"], account_id)
         self.assertEqual(alert["status"], "stored")
@@ -255,6 +256,29 @@ class NotificationTests(ContractTest):
         self.assertFalse(alert["email"])
         self.assertIsNone(alert["html"])
         self.assertRegex(alert["created_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_priorities(self):
+        _, token, _ = self.register()
+        key = self.api_key(token)["api_key"]
+        cases = {"-2": -2, "lowest": -2, "very low": -2, "-1": -1, "low": -1, "passive": -1, "0": 0, "normal": 0,
+                 "1": 1, "high": 1, "time-sensitive": 1, "Time Sensitive": 1, "2": 2, "critical": 2, "emergency": 2}
+        for given, expected in cases.items():
+            body = self.expect(request("GET", "/notify?" + urllib.parse.urlencode({"key": key, "msg": given, "priority": given})), 200)
+            self.assertEqual(body["priority"], expected, given)
+        for bad in ("3", "-3", "loud"):
+            self.expect(request("GET", "/notify?" + urllib.parse.urlencode({"key": key, "msg": "x", "priority": bad})), 422,
+                        "priority must be -2 to 2, or one of lowest, low, normal, time-sensitive or critical")
+        # JSON numbers and form posts too.
+        self.assertEqual(self.expect(request("POST", "/notify", {"key": key, "msg": "json", "priority": 2}), 200)["priority"], 2)
+        self.assertEqual(self.expect(form_request("/notify", {"key": key, "msg": "form", "priority": "1"}), 200)["priority"], 1)
+        self.assertEqual(self.expect(request("POST", "/account/notify", {"title": "T", "message": "M", "priority": "low"}, token), 200)["priority"], -1)
+        items = self.expect(request("GET", "/notifications", token=token), 200)["notifications"]
+        by_message = {item["message"]: item for item in items}
+        self.assertEqual(by_message["critical"]["priority"], 2)
+        self.assertEqual(by_message["form"]["priority"], 1)
+        # Lowest goes in the list without counting as unread; the rest are unread.
+        self.assertTrue(by_message["lowest"]["seen"])
+        self.assertFalse(by_message["low"]["seen"])
 
     def test_notify_several_keys(self):
         _, token, _ = self.register()
@@ -301,7 +325,7 @@ class NotificationTests(ContractTest):
     def test_account_notify(self):
         _, token, _ = self.register()
         body = self.expect(request("POST", "/account/notify", {"title": "T", "message": "M"}, token), 200)
-        self.assertEqual(body, {"status": "sent", "title": "T", "message": "M",
+        self.assertEqual(body, {"status": "sent", "title": "T", "message": "M", "priority": 0,
                                 "delivery": {"delivered": 0, "devices": [], "stored": True}})
 
     def test_list_delete_clear(self):
@@ -335,6 +359,7 @@ class DeviceTests(ContractTest):
             "device_id": ios["device_id"], "account_id": account_id, "device_name": "Test iPhone", "platform": "ios",
             "last_ip_address": device["last_ip_address"], "last_seen": device["last_seen"],
             "apns_token": "abcd", "apns_environment": "sandbox", "notification_sound": "Chime.caf",
+            "critical_alerts": False, "critical_volume": 1.0,
         })
         android = {"device_id": "android-1", "device_name": "Pixel", "fcm_token": "tok", "platform": "android"}
         self.assertEqual(self.expect(request("POST", "/devices/register", android, token), 200)["device"]["fcm_token"], "tok")
@@ -355,6 +380,23 @@ class DeviceTests(ContractTest):
         body = self.expect(request("POST", "/devices/sound", {"device_id": ios["device_id"], "notification_sound": "__none__"}, token), 200)
         self.assertEqual(body["device"]["notification_sound"], "__none__")
         self.expect(request("POST", "/devices/sound", {"device_id": "nope", "notification_sound": "x"}, token), 404, "Device not found")
+
+    def test_critical_alerts_setting(self):
+        _, token, _ = self.register()
+        ios = self.ios_device()
+        self.expect(request("POST", "/devices/register", ios, token), 200)
+        body = self.expect(request("POST", "/devices/critical", {"device_id": ios["device_id"], "critical_alerts": True, "critical_volume": 0.5}, token), 200)
+        self.assertEqual((body["device"]["critical_alerts"], body["device"]["critical_volume"]), (True, 0.5))
+        # Registering again (as apps do at every launch) keeps the setting.
+        again = self.expect(request("POST", "/devices/register", ios, token), 200)["device"]
+        self.assertEqual((again["critical_alerts"], again["critical_volume"]), (True, 0.5))
+        off = self.expect(request("POST", "/devices/critical", {"device_id": ios["device_id"], "critical_alerts": False}, token), 200)["device"]
+        self.assertEqual((off["critical_alerts"], off["critical_volume"]), (False, 0.5))
+        self.expect(request("POST", "/devices/critical", {"device_id": ios["device_id"], "critical_alerts": True, "critical_volume": 2}, token),
+                    422, "critical_volume must be from 0 to 1")
+        self.expect(request("POST", "/devices/critical", {"device_id": "nope", "critical_alerts": True}, token), 404, "Device not found")
+        android = {"device_id": "android-c", "device_name": "Pixel", "fcm_token": "tok", "platform": "android", "critical_alerts": True}
+        self.assertTrue(self.expect(request("POST", "/devices/register", android, token), 200)["device"]["critical_alerts"])
 
     def test_sign_out_device_ends_its_sessions(self):
         email, token, _ = self.register()

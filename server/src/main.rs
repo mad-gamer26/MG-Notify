@@ -15,6 +15,7 @@ mod email;
 mod events;
 mod import;
 mod logbuf;
+mod priority;
 mod push;
 mod smtp;
 mod util;

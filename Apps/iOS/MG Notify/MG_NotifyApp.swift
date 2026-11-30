@@ -34,7 +34,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         await MGNotifyModel.shared.announcePush(userInfo: userInfo)
         _ = await MGNotifyModel.shared.receiveNotification(userInfo: userInfo)
         // Nothing is shown, but the app badge still follows the server's count.
-        return [.badge]
+        // A critical alert still plays its sound (through silent mode) while open.
+        let priority = ((userInfo["mg_notify"] as? [String: Any])?["priority"] as? NSNumber)?.intValue ?? 0
+        return priority == 2 && notification.request.content.interruptionLevel == .critical ? [.badge, .sound] : [.badge]
     }
 
     func userNotificationCenter(

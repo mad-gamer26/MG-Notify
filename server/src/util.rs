@@ -107,3 +107,21 @@ pub fn normalize_sound(value: &str) -> String {
     let sound = value.trim();
     if sound.is_empty() { "default".into() } else { sound.into() }
 }
+
+/// A field sent as a string ("2", "critical") or, in JSON, a number (2).
+pub fn string_or_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Text(String),
+        Int(i64),
+        Float(f64),
+    }
+    Ok(match Option::<Value>::deserialize(deserializer)? {
+        None => None,
+        Some(Value::Text(s)) => Some(s),
+        Some(Value::Int(n)) => Some(n.to_string()),
+        Some(Value::Float(f)) => Some(f.to_string()),
+    })
+}

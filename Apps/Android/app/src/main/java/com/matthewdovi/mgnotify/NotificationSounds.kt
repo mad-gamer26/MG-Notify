@@ -15,9 +15,8 @@ import java.security.MessageDigest
 /**
  * Notification sounds on Android live in notification channels, and a
  * channel's sound can't change once it exists. So each sound choice gets its
- * own channel, named after the sound; the server picks the channel the same
- * way (see android_channel_id_for_sound in server/src/push.rs), so pushes shown while
- * the app isn't running play the chosen sound too.
+ * own channel, named after the sound. Pushes arrive as data only, so the app
+ * always posts them itself, on the channel for their priority and sound.
  */
 object NotificationSounds {
     const val NO_SOUND = "__none__"
@@ -27,6 +26,11 @@ object NotificationSounds {
     const val DEFAULT_CHANNEL_ID = "mg_notify"
     private const val SILENT_CHANNEL_ID = "mg_notify_silent"
     private const val SOUND_CHANNEL_PREFIX = "mg_notify_sound_"
+
+    /** Priority 2 on a device with Critical Alerts on: through Do Not Disturb, sound played as an alarm by the app. */
+    const val CRITICAL_CHANNEL_ID = "mgn_critical"
+    /** Priority -1: shown quietly. */
+    const val LOW_CHANNEL_ID = "mgn_low"
 
     /** What Android's notification channels can play. */
     val supportedExtensions = setOf("wav", "mp3", "ogg", "oga", "opus", "m4a", "aac", "flac", "mid", "midi")
@@ -40,6 +44,35 @@ object NotificationSounds {
             .digest(sound.toByteArray(Charsets.UTF_8))
             .take(8)
             .joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * A critical notification's sound, played on the alarm stream so it's heard
+     * in silent mode, at [volume] (0 to 1) of the alarm volume.
+     */
+    private var alarmPlayer: android.media.MediaPlayer? = null
+
+    fun playCritical(context: Context, sound: String, volume: Float) {
+        alarmPlayer?.release()
+        val source: Uri = when (sound) {
+            SYSTEM_DEFAULT, NO_SOUND, "" -> Settings.System.DEFAULT_NOTIFICATION_URI
+            else -> File(soundsDirectory(context), sound).takeIf { it.exists() }?.let { Uri.fromFile(it) } ?: Settings.System.DEFAULT_NOTIFICATION_URI
+        }
+        alarmPlayer = runCatching {
+            android.media.MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+                setDataSource(context, source)
+                setVolume(volume.coerceIn(0f, 1f), volume.coerceIn(0f, 1f))
+                setOnCompletionListener { it.release(); if (alarmPlayer === it) alarmPlayer = null }
+                prepare()
+                start()
+            }
+        }.getOrNull()
     }
 
     fun soundsDirectory(context: Context): File =
@@ -116,6 +149,21 @@ object NotificationSounds {
                 )
             }
         }
+
+        manager.createNotificationChannel(
+            NotificationChannel(CRITICAL_CHANNEL_ID, "Critical Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Emergency notifications (priority 2). They come through Do Not Disturb, and their sound plays as an alarm."
+                setSound(null, null)
+                enableVibration(true)
+                setBypassDnd(true)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(LOW_CHANNEL_ID, "Low Priority", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Notifications sent with low priority (-1), shown without sound."
+                setSound(null, null)
+            },
+        )
 
         manager.notificationChannels
             .map { it.id }

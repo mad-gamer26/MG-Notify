@@ -23,6 +23,11 @@ final class MGNotifyModel: NSObject, ObservableObject {
     @Published var password = ""
     @Published var authScreenMode: AuthScreenMode = .signIn
     @Published var permissionStatus = "Not requested"
+    /// Critical notifications break through silent mode and Focus on this device.
+    @Published var criticalAlerts = MGNotifyModel.sharedDefaults.bool(forKey: "criticalAlerts")
+    @Published var criticalVolume = MGNotifyModel.sharedDefaults.object(forKey: "criticalVolume") as? Double ?? 1.0
+    /// What iOS says about critical alerts for this app.
+    @Published var criticalAlertSetting: UNNotificationSetting = .notSupported
     @Published var isNotificationPermissionDenied = false
     @Published var deviceToken = ""
     @Published var notifications: [AccountNotification] = []
@@ -218,8 +223,81 @@ final class MGNotifyModel: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 self?.permissionStatus = settings.authorizationStatus.displayText
                 self?.isNotificationPermissionDenied = settings.authorizationStatus == .denied
+                self?.criticalAlertSetting = settings.criticalAlertSetting
             }
         }
+    }
+
+    // MARK: Critical alerts
+
+    /// Turns critical alerts on or off for this device (every account on it).
+    /// Turning on asks iOS first; it's only on when iOS allows it.
+    func setCriticalAlerts(_ on: Bool) async {
+        if on {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound, .criticalAlert])
+            let setting = await UNUserNotificationCenter.current().notificationSettings().criticalAlertSetting
+            criticalAlertSetting = setting
+            guard setting == .enabled else {
+                criticalAlerts = false
+                announce(setting == .notSupported
+                    ? "Critical alerts aren't available in this version of MG Notify yet."
+                    : "Critical alerts are turned off for MG Notify in iOS Settings.")
+                return
+            }
+        }
+        criticalAlerts = on
+        Self.sharedDefaults.set(on, forKey: "criticalAlerts")
+        await saveCriticalSetting()
+        announce(on ? "Critical alerts on" : "Critical alerts off")
+    }
+
+    func saveCriticalVolume() async {
+        Self.sharedDefaults.set(criticalVolume, forKey: "criticalVolume")
+        await saveCriticalSetting()
+    }
+
+    /// iOS turned critical alerts off in Settings: stop asking the server for them.
+    func checkCriticalStillAllowed() async {
+        let setting = await UNUserNotificationCenter.current().notificationSettings().criticalAlertSetting
+        criticalAlertSetting = setting
+        if criticalAlerts && setting != .enabled {
+            criticalAlerts = false
+            Self.sharedDefaults.set(false, forKey: "criticalAlerts")
+            await saveCriticalSetting()
+        }
+    }
+
+    private func saveCriticalSetting() async {
+        let body = DeviceCriticalRequest(device_id: deviceID, critical_alerts: criticalAlerts, critical_volume: criticalVolume)
+        for account in savedAccounts where !isActiveAccount(account) {
+            let _: DeviceRegistrationResponse? = try? await sendRequest(
+                path: "/devices/critical", method: "POST", body: body,
+                authenticated: true, remoteSignOutOn401: false, sessionToken: account.sessionToken
+            )
+        }
+        guard isAuthenticated, !emailVerificationRequired else { return }
+        await runRequest {
+            let _: DeviceRegistrationResponse = try await self.sendRequest(path: "/devices/critical", method: "POST", body: body, authenticated: true)
+        }
+    }
+
+    /// Sends this account a test notification at a priority.
+    func sendTest(priority: Int) async {
+        await runRequest {
+            let _: TestNotifyResponse = try await self.sendRequest(
+                path: "/account/notify", method: "POST",
+                body: TestNotifyRequest(
+                    title: priority == 2 ? "Critical alert test" : "Time-sensitive test",
+                    message: "This is how a \(priority == 2 ? "critical" : "time-sensitive") notification arrives.",
+                    priority: priority
+                ),
+                authenticated: true
+            )
+        }
+    }
+
+    private func announce(_ text: String) {
+        UIAccessibility.post(notification: .announcement, argument: text)
     }
 
     func openNotificationSettings() {
@@ -1146,7 +1224,8 @@ final class MGNotifyModel: NSObject, ObservableObject {
                 notificationID: notification.notification_id,
                 title: notification.displayTitle,
                 message: notification.message,
-                email: notification.isEmailNotification
+                email: notification.isEmailNotification,
+                priority: notification.priority ?? 0
             )
         case "notification_deleted":
             if isActive, let id = data["notification_id"] as? String {
@@ -1292,7 +1371,8 @@ final class MGNotifyModel: NSObject, ObservableObject {
             notificationID: payload?["notification_id"] as? String,
             title: displayTitle,
             message: body,
-            email: email
+            email: email,
+            priority: (payload?["priority"] as? NSNumber)?.intValue ?? 0
         )
     }
 
@@ -1300,8 +1380,10 @@ final class MGNotifyModel: NSObject, ObservableObject {
     /// in <account>: <title>, <message>", naming the account only when several
     /// are signed in) and its sound played, instead of showing a banner. Each
     /// one is announced once, however it arrived.
-    private func announceNotification(accountID ownerID: String, notificationID: String?, title: String, message: String, email: Bool) {
+    private func announceNotification(accountID ownerID: String, notificationID: String?, title: String, message: String, email: Bool, priority: Int = 0) {
         guard UIApplication.shared.applicationState == .active else { return }
+        // Lowest goes into the list silently.
+        guard priority > -2 else { return }
         if let notificationID, !notificationID.isEmpty {
             guard !announcedNotificationIDs.contains(notificationID) else { return }
             announcedNotificationIDs.append(notificationID)
@@ -1312,13 +1394,17 @@ final class MGNotifyModel: NSObject, ObservableObject {
         let place = savedAccounts.count > 1
             ? " in " + (savedAccounts.first { $0.accountID == ownerID }?.name ?? accountName)
             : ""
-        let text = "New notification\(place): \(title), \(email ? "email" : message)"
+        let kind = priority == 2 ? "Critical notification" : priority == 1 ? "Time-sensitive notification" : "New notification"
+        let text = "\(kind)\(place): \(title), \(email ? "email" : message)"
         Self.logger.debug("Announcing: \(text, privacy: .private)")
         UIAccessibility.post(
             notification: .announcement,
             argument: NSAttributedString(string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true])
         )
-        playNotificationSound()
+        // Low is quiet; critical's own sound is played by iOS (see willPresent).
+        if priority >= 0 && !(priority == 2 && criticalAlerts) {
+            playNotificationSound()
+        }
     }
 
     /// The chosen sound for a notification arriving while the app is open.
@@ -1828,6 +1914,22 @@ struct MarkSeenResponse: Decodable {
     let badge: Int?
 }
 
+struct DeviceCriticalRequest: Encodable {
+    let device_id: String
+    let critical_alerts: Bool
+    let critical_volume: Double
+}
+
+struct TestNotifyRequest: Encodable {
+    let title: String
+    let message: String
+    let priority: Int
+}
+
+struct TestNotifyResponse: Decodable {
+    let status: String
+}
+
 struct DeviceSoundRequest: Encodable {
     let device_id: String
     let notification_sound: String
@@ -1964,8 +2066,21 @@ struct AccountNotification: Decodable, Identifiable {
     let html: String?
     /// False until the notification list has been opened on any device.
     var seen: Bool
+    /// -2 to 2; missing from servers before priorities (normal).
+    var priority: Int?
 
     var id: String { notification_id }
+
+    /// "Critical", "Time-Sensitive", "Low", "Lowest", or nil for normal.
+    var priorityName: String? {
+        switch priority ?? 0 {
+        case 2: "Critical"
+        case 1: "Time-Sensitive"
+        case -1: "Low"
+        case -2: "Lowest"
+        default: nil
+        }
+    }
 
     var isEmailNotification: Bool { email }
 
@@ -3161,6 +3276,11 @@ struct NotificationRow: View {
             HStack(spacing: 8) {
                 Text(notification.displayTitle)
                     .font(.headline)
+                if let level = notification.priorityName {
+                    Text(level)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(notification.priority == 2 ? .red : .secondary)
+                }
                 if isNew {
                     Text("New")
                         .font(.caption.weight(.bold))
@@ -3358,6 +3478,17 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Notification Sound")
                         Text(model.selectedSoundTitle())
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                NavigationLink {
+                    CriticalAlertsView(model: model)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Critical Alerts")
+                        Text(model.criticalAlerts ? "On" : "Off")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -4176,4 +4307,66 @@ private struct SearchBarModifier: ViewModifier {
 
 #Preview {
     ContentView()
+}
+
+
+/// Whether critical notifications (priority 2) break through silent mode and
+/// Focus on this device, and how loud they are.
+struct CriticalAlertsView: View {
+    @ObservedObject var model: MGNotifyModel
+    @State private var volume = 1.0
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Critical Alerts", isOn: Binding(
+                    get: { model.criticalAlerts },
+                    set: { on in Task { await model.setCriticalAlerts(on) } }
+                ))
+                if model.criticalAlerts {
+                    VStack(alignment: .leading) {
+                        Text("Volume").accessibilityHidden(true)
+                        Slider(value: $volume, in: 0.1...1, step: 0.1) { editing in
+                            if !editing {
+                                model.criticalVolume = volume
+                                Task { await model.saveCriticalVolume() }
+                            }
+                        }
+                        .accessibilityLabel("Volume")
+                        .accessibilityValue("\(Int((volume * 100).rounded()))%")
+                    }
+                }
+            } footer: {
+                Text(footer)
+            }
+            if model.criticalAlertSetting == .disabled && !model.criticalAlerts {
+                Section {
+                    Button("Open iOS Settings") { model.openNotificationSettings() }
+                }
+            }
+            Section {
+                Button("Send a Test Critical Alert") { Task { await model.sendTest(priority: 2) } }
+                Button("Send a Test Time-Sensitive Notification") { Task { await model.sendTest(priority: 1) } }
+            } footer: {
+                Text("Sends a test to every device on this account.")
+            }
+        }
+        .navigationTitle("Critical Alerts")
+        .onAppear {
+            volume = model.criticalVolume
+            Task { await model.checkCriticalStillAllowed() }
+        }
+    }
+
+    var footer: String {
+        let what = "Notifications sent with priority 2 (critical) play their sound even when your iPhone is silenced or in a Focus, at this volume. When this is off, they arrive as time-sensitive notifications."
+        switch model.criticalAlertSetting {
+        case .notSupported where !model.criticalAlerts:
+            return what + " Critical alerts aren't available in this version of MG Notify yet."
+        case .disabled where !model.criticalAlerts:
+            return what + " They're turned off for MG Notify in iOS Settings, under Notifications."
+        default:
+            return what
+        }
+    }
 }

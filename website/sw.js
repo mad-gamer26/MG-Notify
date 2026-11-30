@@ -24,8 +24,13 @@ self.addEventListener("push", (event) => {
                 inFront.postMessage({ type: "mg-notify-push", notification_id: info.notification_id });
                 return;
             }
+            const priority = Number(data.priority || info.priority || 0);
             await self.registration.showNotification(data.title || "MG Notify", {
                 body: data.body || "",
+                // Low priority arrives quietly; critical stays until dismissed
+                // (browsers can't break through silent mode or Focus).
+                silent: priority < 0,
+                requireInteraction: priority >= 2,
                 icon: "/assets/icon-192.png",
                 badge: "/assets/badge-96.png",
                 tag: info.notification_id || undefined,
