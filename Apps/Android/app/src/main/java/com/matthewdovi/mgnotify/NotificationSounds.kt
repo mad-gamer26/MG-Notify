@@ -35,6 +35,19 @@ object NotificationSounds {
      */
     private const val CRITICAL_CHANNEL_PREFIX = "mgn_critical_"
 
+    /**
+     * Priority 1 (and critical where Critical Alerts are off): the chosen
+     * sound, like a normal notification, but through Do Not Disturb (with
+     * access), as iOS's time-sensitive notifications come through Focus.
+     */
+    private const val TIME_SENSITIVE_CHANNEL_PREFIX = "mgn_timesensitive_"
+
+    fun timeSensitiveChannelId(sound: String): String = TIME_SENSITIVE_CHANNEL_PREFIX + when (sound) {
+        SYSTEM_DEFAULT, "" -> "default"
+        NO_SOUND -> "silent"
+        else -> MessageDigest.getInstance("SHA-256").digest(sound.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
+    }
+
     fun criticalChannelId(sound: String): String = CRITICAL_CHANNEL_PREFIX + when (sound) {
         SYSTEM_DEFAULT, NO_SOUND, "" -> "alarm"
         else -> MessageDigest.getInstance("SHA-256").digest(sound.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
@@ -194,6 +207,23 @@ object NotificationSounds {
         manager.notificationChannels
             .map { it.id }
             .filter { it.startsWith("mgn_critical") && it != criticalId }
+            .forEach { manager.deleteNotificationChannel(it) }
+
+        val timeSensitiveId = timeSensitiveChannelId(selectedSound)
+        manager.createNotificationChannel(
+            NotificationChannel(timeSensitiveId, "Time-Sensitive", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Notifications sent with priority 1 (time-sensitive). They play your sound and come through Do Not Disturb."
+                when (selectedSound) {
+                    SYSTEM_DEFAULT, "" -> setSound(Settings.System.DEFAULT_NOTIFICATION_URI, attributes)
+                    NO_SOUND -> setSound(null, null)
+                    else -> setSound(soundUri(context, selectedSound), attributes)
+                }
+                setBypassDnd(true)
+            },
+        )
+        manager.notificationChannels
+            .map { it.id }
+            .filter { it.startsWith(TIME_SENSITIVE_CHANNEL_PREFIX) && it != timeSensitiveId }
             .forEach { manager.deleteNotificationChannel(it) }
         manager.createNotificationChannel(
             NotificationChannel(LOW_CHANNEL_ID, "Low Priority", NotificationManager.IMPORTANCE_LOW).apply {

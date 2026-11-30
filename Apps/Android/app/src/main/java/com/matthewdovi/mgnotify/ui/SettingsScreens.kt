@@ -305,17 +305,15 @@ fun CriticalAlertsScreen(model: MGNotifyModel, navigator: Navigator) {
                 }
             }
         }
-        if (model.criticalAlerts) {
-            item {
-                GroupedSection(
-                    footer = if (dndAccess) {
-                        "MG Notify may come through Do Not Disturb."
-                    } else {
-                        "To come through Do Not Disturb, allow MG Notify in Android's Do Not Disturb access settings."
-                    },
-                ) {
-                    TextRow(if (dndAccess) "Do Not Disturb Access Settings" else "Allow Through Do Not Disturb") { model.openDoNotDisturbAccess() }
-                }
+        item {
+            GroupedSection(
+                footer = if (dndAccess) {
+                    "Time-sensitive and critical notifications come through Do Not Disturb."
+                } else {
+                    "For time-sensitive and critical notifications to come through Do Not Disturb, allow MG Notify in Android's Do Not Disturb access settings."
+                },
+            ) {
+                TextRow(if (dndAccess) "Do Not Disturb Access Settings" else "Allow Through Do Not Disturb") { model.openDoNotDisturbAccess() }
             }
         }
         item {

@@ -83,6 +83,7 @@ object IncomingPush {
         val critical = priority >= 2 && model.criticalAlerts
         val channel = when {
             critical -> NotificationSounds.criticalChannelId(selectedSound)
+            priority >= 1 -> NotificationSounds.timeSensitiveChannelId(selectedSound)
             priority < 0 -> NotificationSounds.LOW_CHANNEL_ID
             else -> NotificationSounds.channelIdForSound(selectedSound)
         }
@@ -99,6 +100,8 @@ object IncomingPush {
                 },
             )
             .apply {
+                // Do Not Disturb set to allow reminders lets these through too.
+                if (priority >= 1 && !critical) setCategory(NotificationCompat.CATEGORY_REMINDER)
                 if (critical) {
                     setCategory(NotificationCompat.CATEGORY_ALARM)
                     // Stop Alarm keeps the alert but silences it (opening or swiping it away does too).

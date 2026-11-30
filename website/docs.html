@@ -202,12 +202,12 @@ urllib.request.urlopen(request)</code></pre>
                     <tr><th scope="row"><code>-2</code></th><td><code>lowest</code></td><td>Kept in your notification list only. Nothing pops up or plays, and it doesn't count as unread.</td></tr>
                     <tr><th scope="row"><code>-1</code></th><td><code>low</code></td><td>Delivered quietly: no sound, and the screen stays off. On iPhone it goes straight to Notification Center.</td></tr>
                     <tr><th scope="row"><code>0</code></th><td><code>normal</code></td><td>A normal notification with your device's sound. The default.</td></tr>
-                    <tr><th scope="row"><code>1</code></th><td><code>time-sensitive</code></td><td>Breaks through Focus and notification summaries on iPhone, as a time-sensitive notification, and arrives at high priority on Android. Silent mode still applies.</td></tr>
-                    <tr><th scope="row"><code>2</code></th><td><code>critical</code></td><td>For emergencies. On a device with Critical Alerts turned on it plays even in silent mode and Focus (on Android, through Do Not Disturb), at the volume you chose. Devices without it get it as time-sensitive. In a browser it stays on screen until you dismiss it.</td></tr>
+                    <tr><th scope="row"><code>1</code></th><td><code>time-sensitive</code></td><td>Breaks through Focus and notification summaries on iPhone, as a time-sensitive notification. On Android it comes through Do Not Disturb (allow MG Notify under Settings, Critical Alerts, Allow Through Do Not Disturb). It plays your normal sound, and silent mode still applies.</td></tr>
+                    <tr><th scope="row"><code>2</code></th><td><code>critical</code></td><td>For emergencies. On a device with Critical Alerts turned on it plays even in silent mode and Focus (on Android, through Do Not Disturb), at the volume you chose. On Android it rings with your alarm sound, at your alarm volume, until you stop, open or dismiss it. Devices without Critical Alerts get it as time-sensitive. In a browser it stays on screen until you dismiss it.</td></tr>
                 </tbody>
             </table>
         </div>
-        <p>Critical Alerts are off until you turn them on for each device, in the app under Settings, Critical Alerts. You can also set their volume there. An account can send up to 30 critical notifications an hour; any more arrive as time-sensitive. Email notifications are always normal.</p>
+        <p>Critical Alerts are off until you turn them on for each device, in the app under Settings, Critical Alerts. On iPhone you can also set their volume there; Android uses your alarm volume. An account can send up to 30 critical notifications an hour; any more arrive as time-sensitive. Email notifications are always normal.</p>
         <pre tabindex="0"><code>curl -G https://notify.mad-gamer.com/api/notify \
   --data-urlencode "key=YOUR_KEY" \
   --data-urlencode "title=Freezer" \
