@@ -2,7 +2,10 @@
 
 Push notifications from your own scripts, servers and automations to your
 phone and browser. Send one with a single HTTP request or an email, and it
-arrives on every device signed in to your account.
+arrives on every device signed in to your account. Priorities, numbered like
+Prowl's, run from quiet list-only notifications to time-sensitive ones that
+come through Focus and Do Not Disturb, and critical alerts that sound even in
+silent mode.
 
     curl -G https://notify.mad-gamer.com/api/notify \
       --data-urlencode "key=YOUR_KEY" \

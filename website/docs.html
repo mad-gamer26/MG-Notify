@@ -94,6 +94,7 @@ Content-Type: application/json
   "status": "sent",
   "title": "Backup",
   "message": "Nightly backup finished.",
+  "priority": 0,
   "delivery": {
     "delivered": 2,
     "devices": [
@@ -164,7 +165,7 @@ urllib.request.urlopen(request)</code></pre>
         <h3>iPhone and iPad</h3>
         <p><a href="https://apps.apple.com/us/app/mg-notify/id6768116960">Get MG Notify on the App Store</a> (iOS 18 or later). Sign in, allow notifications, and they arrive like any other app's. To have critical notifications sound even in silent mode, turn on Settings, Critical Alerts. The app keeps your notification list, lets you copy, search and delete notifications, open emails, choose a sound, manage API keys and devices, and switch between several accounts.</p>
         <h3>Android</h3>
-        <p>The Android app works the same way, with your choice of sound for each device, a long-press menu on each notification, TalkBack actions, and a share target: share audio files to MG Notify to add them as notification sounds.</p>
+        <p>The Android app works the same way, with your choice of sound for each device, a long-press menu on each notification, TalkBack actions, and a share target: share audio files to MG Notify to add them as notification sounds. Time-sensitive notifications come through Do Not Disturb once you allow it under Settings, Critical Alerts, and with Critical Alerts on, critical notifications ring with your alarm sound until you stop, open or dismiss them.</p>
         <h3 id="android-install">Installing on Android</h3>
         <ol>
             <li>On your phone, <a href="/downloads/mg-notify-latest.apk">download MG Notify for Android</a> (Android 8 or later).</li>
@@ -193,7 +194,7 @@ urllib.request.urlopen(request)</code></pre>
 
     <section aria-labelledby="priorities">
         <h2 id="priorities">Priorities</h2>
-        <p>Add <code>priority</code> to say how a notification should reach you. Numbers are the same as Prowl's, so Prowl scripts work unchanged.</p>
+        <p>Add <code>priority</code> to say how a notification should reach you. Numbers are the same as Prowl's, so Prowl scripts work unchanged. When you send one from your dashboard's <a href="/app.html#send">Send a notification</a> page, choose it from the Priority menu.</p>
         <div class="table-wrap">
             <table>
                 <caption class="visually-hidden">Notification priorities</caption>
@@ -270,7 +271,7 @@ urllib.request.urlopen(request)</code></pre>
                     <tr><th scope="row"><code>POST /account/change-password</code></th><td>Session</td><td><code>{"current_password", "new_password"}</code>. Signs out every device.</td></tr>
                     <tr><th scope="row"><code>POST /account/delete</code></th><td>Session</td><td><code>{"password"}</code>. Deletes the account and everything in it.</td></tr>
                     <tr><th scope="row"><code>POST /account/notify</code></th><td>Verified</td><td><code>{"title", "message"}</code>, and optionally <code>priority</code>. Sends to your own devices.</td></tr>
-                    <tr><th scope="row"><code>GET /notifications</code></th><td>Verified</td><td>Your notifications, newest first, each with <code>seen</code>, plus <code>unread_count</code>.</td></tr>
+                    <tr><th scope="row"><code>GET /notifications</code></th><td>Verified</td><td>Your notifications, newest first, each with <code>seen</code> and <code>priority</code>, plus <code>unread_count</code>.</td></tr>
                     <tr><th scope="row"><code>POST /notifications/mark-seen</code></th><td>Verified</td><td>Marks notifications seen: <code>{"notification_ids": [...]}</code>, or <code>{}</code> for all. Returns <code>marked</code>, <code>unread_count</code> and <code>badge</code> (this device's unread total across its accounts, or null).</td></tr>
                     <tr><th scope="row"><code>DELETE /notifications/ID</code></th><td>Verified</td><td>Deletes one notification.</td></tr>
                     <tr><th scope="row"><code>DELETE /notifications</code></th><td>Verified</td><td>Deletes them all; returns <code>deleted_count</code>.</td></tr>
@@ -350,7 +351,7 @@ urllib.request.urlopen(request)</code></pre>
     <section aria-labelledby="accessibility">
         <h2 id="accessibility">Accessibility</h2>
         <p>MG Notify is built to be fully usable with screen readers (VoiceOver, TalkBack, NVDA, JAWS and Narrator), braille displays, keyboards, switch access, zoom and large text, in light and dark mode. Every action on this site works from the keyboard, form errors and updates are announced, and new notifications are announced while your dashboard is open. In the apps, swipe actions are also in the actions menu (VoiceOver rotor or TalkBack's actions).</p>
-        <p>When a notification arrives while an app or this site is open and in front, it isn't shown as a pop-up. Instead it's announced to your screen reader, as <q>New notification: title, message</q>, or <q>New notification in account: title, message</q> when you're signed in to several accounts in an app, and your chosen sound plays. Everything else (deleted notifications, sign-outs, changes made on your other devices) updates straight away too.</p>
+        <p>When a notification arrives while an app or this site is open and in front, it isn't shown as a pop-up. Instead it's announced to your screen reader, as <q>New notification: title, message</q>, or <q>New notification in account: title, message</q> when you're signed in to several accounts in an app, and your chosen sound plays. Time-sensitive and critical ones are announced as <q>Time-sensitive notification</q> or <q>Critical notification</q>, low ones are announced without a sound, and lowest ones only appear in the list. Each notification in the list says its priority after its title. Everything else (deleted notifications, sign-outs, changes made on your other devices) updates straight away too.</p>
         <p>If anything is hard to use, please <a href="mailto:mattdovi@icloud.com">tell us</a>.</p>
     </section>
 
@@ -364,7 +365,7 @@ urllib.request.urlopen(request)</code></pre>
         <h3>Notifications aren't arriving</h3>
         <ul>
             <li>Check the device appears on your <a href="/app.html#devices">Devices page</a>. If not, sign in on it again.</li>
-            <li>Check notifications are allowed for MG Notify in the device's or browser's settings, and that Do Not Disturb or Focus isn't on.</li>
+            <li>Check notifications are allowed for MG Notify in the device's or browser's settings, and that Do Not Disturb or Focus isn't on. For notifications that must get through, send them with <a href="#priorities">priority</a> <code>time-sensitive</code> or <code>critical</code>.</li>
             <li>Use Send a notification in your dashboard; the result says how many devices it reached.</li>
         </ul>
         <h3>I didn't get the verification or reset email</h3>
@@ -376,7 +377,7 @@ urllib.request.urlopen(request)</code></pre>
 
 <footer class="site-footer">
     <div class="inner">
-        <span>&copy; <!--# config timefmt="%Y" --><!--# echo var="date_local" --> MG Notify</span><span>Version 2.0</span>
+        <span>&copy; <!--# config timefmt="%Y" --><!--# echo var="date_local" --> MG Notify</span><span>Version 2.1</span>
         <a href="/">Home</a>
         <a href="#privacy">Privacy</a>
         <a href="mailto:mattdovi@icloud.com">Contact</a>

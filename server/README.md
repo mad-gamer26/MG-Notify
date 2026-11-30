@@ -150,7 +150,7 @@ gets a `422` with a readable message.
 
 | Route | |
 | --- | --- |
-| `GET`/`POST /notify` | `key`, `msg`, and optionally `title` (default "MG Notify") and `sound`. `key` can be a comma-separated list to send to several accounts at once; unknown keys are reported in `ignored_keys`. The response says which devices it reached. |
+| `GET`/`POST /notify` | `key`, `msg`, and optionally `title` (default "MG Notify"), `priority` (`-2` to `2` as in Prowl, or `lowest`, `low`, `normal`, `time-sensitive`, `critical`; see below) and `sound`. `key` can be a comma-separated list to send to several accounts at once; unknown keys are reported in `ignored_keys`. The response says which devices it reached. |
 
 **Accounts and sessions** (the apps and website sign in, then send
 `Authorization: Bearer <session token>`):
@@ -161,12 +161,32 @@ gets a `422` with a readable message.
 | `POST /auth/verify-email`, `/auth/resend-verification` | Email verification. |
 | `POST /auth/request-password-reset`, `/auth/reset-password` | Password reset by email. |
 | `POST /account/change-email`, `/account/change-password`, `/account/display-name`, `/account/delete` | Account management. Changing or resetting the password signs out every session. |
-| `POST /account/notify` | Send a notification to your own account, for the website's send form. |
-| `GET /devices`, `POST /devices/register`, `/devices/sound`, `/devices/{id}/sign-out`, `/devices/sign-out-other`, `DELETE /devices/{id}` | Devices that receive pushes, each with its own sound. |
+| `POST /account/notify` | Send a notification to your own account (optionally with `priority`), for the website's send form and the apps' test buttons. |
+| `GET /devices`, `POST /devices/register`, `/devices/sound`, `/devices/critical`, `/devices/{id}/sign-out`, `/devices/sign-out-other`, `DELETE /devices/{id}` | Devices that receive pushes, each with its own sound and Critical Alerts setting (`critical_alerts`, `critical_volume` 0 to 1). |
 | `GET /api-keys`, `POST /api-keys/create`, `/api-keys/delete`, `/api-keys/delete-all` | API keys. |
 | `GET`/`DELETE /notifications`, `DELETE /notifications/{id}`, `POST /notifications/mark-seen` | Notification history and unread state. |
 | `GET /events` | The live event stream (below). |
 | `GET /web-push/public-key` | The VAPID public key for browser subscriptions. |
+
+### Priorities
+
+Each notification has a `priority` from -2 to 2 (`src/priority.rs`), stored
+and returned with it:
+
+| Priority | iPhone (APNs) | Android (FCM, data only) | Browser |
+| --- | --- | --- | --- |
+| -2 lowest | No push; stored as seen | No push | No push |
+| -1 low | `interruption-level: passive`, no sound, `apns-priority: 5` | Low Priority channel, no sound | Silent |
+| 0 normal | `active` | The sound's channel | Normal |
+| 1 time-sensitive | `time-sensitive` (needs the time-sensitive entitlement) | Time-Sensitive channel, through Do Not Disturb | Normal |
+| 2 critical | `critical` with `sound: {critical: 1, volume}` (needs Apple's critical-alerts entitlement) | Critical Alerts channel: alarm sound, repeating | Stays on screen |
+
+Critical goes only to devices with `critical_alerts` on; others get
+time-sensitive. An account can send 30 critical notifications an hour, then
+they go out as time-sensitive. Email notifications are always normal. Each
+device's entry in the delivery details has the `priority` it actually got.
+Android pushes are data-only, so the app posts every notification itself on
+the right channel.
 
 ### Live events
 
