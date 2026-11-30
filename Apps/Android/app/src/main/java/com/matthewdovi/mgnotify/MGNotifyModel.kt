@@ -620,14 +620,28 @@ class MGNotifyModel(private val app: Application) {
     /** Plays the critical sound as it would arrive, for choosing the volume. */
     fun previewCritical() = NotificationSounds.playCritical(app, selectedSound, criticalVolume)
 
+    /** Titles of tests sent from this app in the last two minutes: shown as real notifications, not announced. */
+    private val pendingTests = mutableMapOf<String, Long>()
+
+    private fun testTitle(priority: Int) = if (priority == 2) "Critical alert test" else "Time-sensitive test"
+
+    fun isPendingTest(title: String): Boolean {
+        val now = System.currentTimeMillis()
+        synchronized(pendingTests) {
+            pendingTests.entries.removeAll { now - it.value > 120_000 }
+            return title in pendingTests
+        }
+    }
+
     /** A test notification to every device on this account, at a priority. */
     fun sendTest(priority: Int) {
+        synchronized(pendingTests) { pendingTests[testTitle(priority)] = System.currentTimeMillis() }
         launch {
             runRequest {
                 send(
                     "/account/notify", "POST",
                     JSONObject()
-                        .put("title", if (priority == 2) "Critical alert test" else "Time-sensitive test")
+                        .put("title", testTitle(priority))
                         .put("message", "This is how a ${if (priority == 2) "critical" else "time-sensitive"} notification arrives.")
                         .put("priority", priority),
                     authenticated = true,
@@ -1095,6 +1109,8 @@ class MGNotifyModel(private val app: Application) {
      */
     private fun announceNotification(forAccountID: String, notificationID: String?, title: String, message: String, email: Boolean, priority: Int = 0) {
         if (!isInForeground) return
+        // A test from the Critical Alerts screen shows as a real notification instead.
+        if (isPendingTest(title)) return
         // Lowest goes into the list silently.
         if (priority <= -2) return
         if (notificationID != null) {

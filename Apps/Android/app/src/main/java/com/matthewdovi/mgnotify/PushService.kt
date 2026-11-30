@@ -47,7 +47,7 @@ object IncomingPush {
         // Lowest priority is for the list only.
         if (!isEvent && priority > -2 && (title != null || body != null)) {
             val model = context.mgNotifyModel
-            if (model.isInForeground) {
+            if (model.isInForeground && !model.isPendingTest(title.orEmpty())) {
                 // The app is open: speak it and play its sound instead of showing it.
                 Handler(Looper.getMainLooper()).post { model.announcePush(payload, title.orEmpty(), body.orEmpty()) }
             } else {

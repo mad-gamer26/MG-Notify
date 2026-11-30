@@ -29,6 +29,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         let userInfo = notification.request.content.userInfo
+        // A test sent from the app's Critical Alerts screen: show it as it
+        // really arrives (banner and sound), not announced.
+        if await MGNotifyModel.shared.isPendingTest(title: notification.request.content.title) {
+            _ = await MGNotifyModel.shared.receiveNotification(userInfo: userInfo)
+            return [.banner, .list, .sound, .badge]
+        }
         // The app is in front: speak the notification and play its sound
         // instead of showing a banner.
         await MGNotifyModel.shared.announcePush(userInfo: userInfo)

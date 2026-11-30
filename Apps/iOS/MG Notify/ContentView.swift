@@ -281,13 +281,26 @@ final class MGNotifyModel: NSObject, ObservableObject {
         }
     }
 
+    /// Titles of test notifications sent from this app in the last two
+    /// minutes: they show as real banners, not announced.
+    private var pendingTests: [String: Date] = [:]
+
+    static func testTitle(priority: Int) -> String { priority == 2 ? "Critical alert test" : "Time-sensitive test" }
+
+    /// Whether a notification is one of this app's tests, still expected.
+    func isPendingTest(title: String) -> Bool {
+        pendingTests = pendingTests.filter { $0.value.timeIntervalSinceNow > -120 }
+        return pendingTests[title] != nil
+    }
+
     /// Sends this account a test notification at a priority.
     func sendTest(priority: Int) async {
+        pendingTests[Self.testTitle(priority: priority)] = .now
         await runRequest {
             let _: TestNotifyResponse = try await self.sendRequest(
                 path: "/account/notify", method: "POST",
                 body: TestNotifyRequest(
-                    title: priority == 2 ? "Critical alert test" : "Time-sensitive test",
+                    title: Self.testTitle(priority: priority),
                     message: "This is how a \(priority == 2 ? "critical" : "time-sensitive") notification arrives.",
                     priority: priority
                 ),
@@ -1382,6 +1395,8 @@ final class MGNotifyModel: NSObject, ObservableObject {
     /// one is announced once, however it arrived.
     private func announceNotification(accountID ownerID: String, notificationID: String?, title: String, message: String, email: Bool, priority: Int = 0) {
         guard UIApplication.shared.applicationState == .active else { return }
+        // A test from the Critical Alerts screen shows as a real banner instead.
+        guard !isPendingTest(title: title) else { return }
         // Lowest goes into the list silently.
         guard priority > -2 else { return }
         if let notificationID, !notificationID.isEmpty {
