@@ -27,8 +27,18 @@ object NotificationSounds {
     private const val SILENT_CHANNEL_ID = "mg_notify_silent"
     private const val SOUND_CHANNEL_PREFIX = "mg_notify_sound_"
 
-    /** Priority 2 on a device with Critical Alerts on: through Do Not Disturb, sound played as an alarm by the app. */
-    const val CRITICAL_CHANNEL_ID = "mgn_critical"
+    /**
+     * Priority 2 on a device with Critical Alerts on: through Do Not Disturb,
+     * its sound played by Android on the alarm stream (so it's heard in silent
+     * mode), repeating until the alert is stopped, opened or dismissed. Like
+     * the normal channels, one per sound: a channel's sound can't change.
+     */
+    private const val CRITICAL_CHANNEL_PREFIX = "mgn_critical_"
+
+    fun criticalChannelId(sound: String): String = CRITICAL_CHANNEL_PREFIX + when (sound) {
+        SYSTEM_DEFAULT, NO_SOUND, "" -> "alarm"
+        else -> MessageDigest.getInstance("SHA-256").digest(sound.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
+    }
     /** Priority -1: shown quietly. */
     const val LOW_CHANNEL_ID = "mgn_low"
 
@@ -47,60 +57,42 @@ object NotificationSounds {
     }
 
     /**
-     * A critical notification's alarm: the phone's alarm tone (or the chosen
-     * sound), on the alarm stream so it's heard in silent mode, at [volume]
-     * (0 to 1) of the alarm volume, repeating until [stopCritical] (Stop Alarm,
-     * opening or dismissing the notification) or [CRITICAL_MAX_MS].
+     * Plays the critical alert sound once, on the alarm stream at [volume]:
+     * while the app is open (the alert is announced, not shown).
      */
     private var alarmPlayer: android.media.MediaPlayer? = null
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val stopAfterLimit = Runnable { stopCritical() }
-    const val CRITICAL_MAX_MS = 30_000L
 
-    private var onAlarmEnded: (() -> Unit)? = null
-
-    fun playCritical(context: Context, sound: String, volume: Float, repeat: Boolean = true, ended: (() -> Unit)? = null) {
+    fun playCritical(context: Context, sound: String, volume: Float) {
+        stopCritical()
         val appContext = context.applicationContext
-        mainHandler.post {
-            stopCritical()
-            onAlarmEnded = ended
-            val alarmTone = android.media.RingtoneManager.getActualDefaultRingtoneUri(appContext, android.media.RingtoneManager.TYPE_ALARM)
-                ?: Settings.System.DEFAULT_ALARM_ALERT_URI
-            val source: Uri = when (sound) {
-                SYSTEM_DEFAULT, NO_SOUND, "" -> alarmTone
-                else -> File(soundsDirectory(appContext), sound).takeIf { it.exists() }?.let { Uri.fromFile(it) } ?: alarmTone
+        val source: Uri = when (sound) {
+            SYSTEM_DEFAULT, NO_SOUND, "" -> Settings.System.DEFAULT_ALARM_ALERT_URI
+            else -> File(soundsDirectory(appContext), sound).takeIf { it.exists() }?.let { Uri.fromFile(it) } ?: Settings.System.DEFAULT_ALARM_ALERT_URI
+        }
+        val level = volume.coerceIn(0f, 1f)
+        alarmPlayer = try {
+            android.media.MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+                setDataSource(appContext, source)
+                setVolume(level, level)
+                setOnCompletionListener { stopCritical() }
+                prepare()
+                start()
             }
-            val level = volume.coerceIn(0f, 1f)
-            try {
-                alarmPlayer = android.media.MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build(),
-                    )
-                    setDataSource(appContext, source)
-                    setVolume(level, level)
-                    isLooping = repeat
-                    if (!repeat) setOnCompletionListener { stopCritical() }
-                    prepare()
-                    start()
-                }
-                if (repeat) mainHandler.postDelayed(stopAfterLimit, CRITICAL_MAX_MS)
-            } catch (e: Exception) {
-                android.util.Log.w("MGNotify", "Couldn't play the critical alert sound from $source", e)
-                alarmPlayer?.release()
-                alarmPlayer = null
-                onAlarmEnded?.let { onAlarmEnded = null; it() }
-            }
+        } catch (e: Exception) {
+            android.util.Log.w("MGNotify", "Couldn't play the critical alert sound from $source", e)
+            null
         }
     }
 
     fun stopCritical() {
-        mainHandler.removeCallbacks(stopAfterLimit)
         alarmPlayer?.let { runCatching { it.stop() }; it.release() }
         alarmPlayer = null
-        onAlarmEnded?.let { onAlarmEnded = null; it() }
     }
 
     fun soundsDirectory(context: Context): File =
@@ -178,14 +170,31 @@ object NotificationSounds {
             }
         }
 
+        val criticalId = criticalChannelId(selectedSound)
+        val criticalSound: Uri = when (selectedSound) {
+            SYSTEM_DEFAULT, NO_SOUND, "" -> Settings.System.DEFAULT_ALARM_ALERT_URI
+            else -> soundUri(context, selectedSound).also {
+                context.grantUriPermission("com.android.systemui", it, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
         manager.createNotificationChannel(
-            NotificationChannel(CRITICAL_CHANNEL_ID, "Critical Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Emergency notifications (priority 2). They come through Do Not Disturb, and their sound plays as an alarm."
-                setSound(null, null)
+            NotificationChannel(criticalId, "Critical Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Emergency notifications (priority 2). They come through Do Not Disturb, and sound as an alarm until you stop, open or dismiss them."
+                setSound(
+                    criticalSound,
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
                 enableVibration(true)
                 setBypassDnd(true)
             },
         )
+        manager.notificationChannels
+            .map { it.id }
+            .filter { it.startsWith("mgn_critical") && it != criticalId }
+            .forEach { manager.deleteNotificationChannel(it) }
         manager.createNotificationChannel(
             NotificationChannel(LOW_CHANNEL_ID, "Low Priority", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Notifications sent with low priority (-1), shown without sound."

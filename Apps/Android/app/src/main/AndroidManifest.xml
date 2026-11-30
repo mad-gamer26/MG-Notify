@@ -6,9 +6,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Lets critical notifications through Do Not Disturb, once the person allows it. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
-    <!-- Critical alerts sound their alarm from a short foreground service. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Installing updates downloaded from notify.mad-gamer.com (Updater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -63,11 +60,6 @@
         <receiver
             android:name=".StopAlarmReceiver"
             android:exported="false" />
-
-        <service
-            android:name=".CriticalAlarmService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
 
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"

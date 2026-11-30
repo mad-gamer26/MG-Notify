@@ -82,7 +82,7 @@ object IncomingPush {
         val model = context.mgNotifyModel
         val critical = priority >= 2 && model.criticalAlerts
         val channel = when {
-            critical -> NotificationSounds.CRITICAL_CHANNEL_ID
+            critical -> NotificationSounds.criticalChannelId(selectedSound)
             priority < 0 -> NotificationSounds.LOW_CHANNEL_ID
             else -> NotificationSounds.channelIdForSound(selectedSound)
         }
@@ -101,29 +101,57 @@ object IncomingPush {
             .apply {
                 if (critical) {
                     setCategory(NotificationCompat.CATEGORY_ALARM)
-                    // Stop Alarm, or swiping it away, silences it.
+                    // Stop Alarm keeps the alert but silences it (opening or swiping it away does too).
                     val stop = PendingIntent.getBroadcast(
-                        context, requestCode, Intent(context, StopAlarmReceiver::class.java),
+                        context, requestCode,
+                        Intent(context, StopAlarmReceiver::class.java)
+                            .putExtra(StopAlarmReceiver.EXTRA_ID, requestCode)
+                            .putExtra(StopAlarmReceiver.EXTRA_TITLE, title)
+                            .putExtra(StopAlarmReceiver.EXTRA_BODY, body)
+                            .apply { payload?.let { putExtra(StopAlarmReceiver.EXTRA_PAYLOAD, it.toString()) } },
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                     )
                     addAction(0, "Stop Alarm", stop)
-                    setDeleteIntent(stop)
                 }
             }
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .build()
-        if (critical) {
-            CriticalAlarmService.start(context, requestCode, notification, selectedSound, model.criticalVolume)
-        } else {
-            NotificationManagerCompat.from(context).notify(requestCode, notification)
-        }
+        // A critical alert's sound repeats until it's stopped, opened or dismissed.
+        if (critical) notification.flags = notification.flags or android.app.Notification.FLAG_INSISTENT
+        NotificationManagerCompat.from(context).notify(requestCode, notification)
     }
 }
 
-/** Silences a critical alert's alarm (its Stop Alarm button, or dismissing it). */
+/** Stop Alarm: shows the same alert again, quietly, which silences it. */
 class StopAlarmReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        CriticalAlarmService.stop(context)
+        val id = intent.getIntExtra(EXTRA_ID, 0)
+        val payload = intent.getStringExtra(EXTRA_PAYLOAD)
+        val open = PendingIntent.getActivity(
+            context, id,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .apply { payload?.let { putExtra(MainActivity.EXTRA_PUSH_PAYLOAD, it) } },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val body = intent.getStringExtra(EXTRA_BODY).orEmpty()
+        val quiet = NotificationCompat.Builder(context, NotificationSounds.LOW_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(intent.getStringExtra(EXTRA_TITLE).orEmpty())
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(id, quiet) }
+    }
+
+    companion object {
+        const val EXTRA_ID = "id"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_BODY = "body"
+        const val EXTRA_PAYLOAD = "payload"
     }
 }
