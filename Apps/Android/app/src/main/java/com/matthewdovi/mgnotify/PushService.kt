@@ -113,14 +113,17 @@ object IncomingPush {
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .build()
-        NotificationManagerCompat.from(context).notify(requestCode, notification)
-        if (critical) NotificationSounds.playCritical(context, selectedSound, model.criticalVolume)
+        if (critical) {
+            CriticalAlarmService.start(context, requestCode, notification, selectedSound, model.criticalVolume)
+        } else {
+            NotificationManagerCompat.from(context).notify(requestCode, notification)
+        }
     }
 }
 
 /** Silences a critical alert's alarm (its Stop Alarm button, or dismissing it). */
 class StopAlarmReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        NotificationSounds.stopCritical()
+        CriticalAlarmService.stop(context)
     }
 }

@@ -57,10 +57,13 @@ object NotificationSounds {
     private val stopAfterLimit = Runnable { stopCritical() }
     const val CRITICAL_MAX_MS = 30_000L
 
-    fun playCritical(context: Context, sound: String, volume: Float, repeat: Boolean = true) {
+    private var onAlarmEnded: (() -> Unit)? = null
+
+    fun playCritical(context: Context, sound: String, volume: Float, repeat: Boolean = true, ended: (() -> Unit)? = null) {
         val appContext = context.applicationContext
         mainHandler.post {
             stopCritical()
+            onAlarmEnded = ended
             val alarmTone = android.media.RingtoneManager.getActualDefaultRingtoneUri(appContext, android.media.RingtoneManager.TYPE_ALARM)
                 ?: Settings.System.DEFAULT_ALARM_ALERT_URI
             val source: Uri = when (sound) {
@@ -88,6 +91,7 @@ object NotificationSounds {
                 android.util.Log.w("MGNotify", "Couldn't play the critical alert sound from $source", e)
                 alarmPlayer?.release()
                 alarmPlayer = null
+                onAlarmEnded?.let { onAlarmEnded = null; it() }
             }
         }
     }
@@ -96,6 +100,7 @@ object NotificationSounds {
         mainHandler.removeCallbacks(stopAfterLimit)
         alarmPlayer?.let { runCatching { it.stop() }; it.release() }
         alarmPlayer = null
+        onAlarmEnded?.let { onAlarmEnded = null; it() }
     }
 
     fun soundsDirectory(context: Context): File =
