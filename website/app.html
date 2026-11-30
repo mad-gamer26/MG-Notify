@@ -98,6 +98,17 @@
                             <textarea id="send-body" required aria-describedby="send-body-hint"></textarea>
                             <span class="hint" id="send-body-hint">Links like https://example.com and Markdown links like [example](https://example.com) become tappable.</span>
                         </div>
+                        <div class="field">
+                            <label for="send-priority">Priority</label>
+                            <select id="send-priority" aria-describedby="send-priority-hint">
+                                <option value="-2">Lowest: notification list only</option>
+                                <option value="-1">Low: delivered quietly</option>
+                                <option value="0" selected>Normal</option>
+                                <option value="1">Time-sensitive: through Focus</option>
+                                <option value="2">Critical: through silent mode, where turned on</option>
+                            </select>
+                            <span class="hint" id="send-priority-hint"><a href="/docs.html#priorities">What each priority does</a>.</span>
+                        </div>
                         <button class="button" type="submit">Send</button>
                     </form>
                 </div>

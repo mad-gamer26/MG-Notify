@@ -340,8 +340,10 @@ fun CriticalAlertsScreen(model: MGNotifyModel, navigator: Navigator) {
         }
         item {
             GroupedSection(footer = "Sends a test to every device on this account.") {
-                TextRow("Send a Test Critical Alert") { model.sendTest(2) }
-                RowDivider()
+                if (model.criticalAlerts) {
+                    TextRow("Send a Test Critical Alert") { model.sendTest(2) }
+                    RowDivider()
+                }
                 TextRow("Send a Test Time-Sensitive Notification") { model.sendTest(1) }
             }
         }

@@ -471,7 +471,8 @@ async function sendNotification(event) {
     }
     await MG.busy(event.submitter || $("send-form").querySelector("button"), async () => {
         try {
-            const result = await call("POST", "/account/notify", { title: title.value.trim(), message: body.value });
+            const priority = Number($("send-priority").value);
+            const result = await call("POST", "/account/notify", { title: title.value.trim(), message: body.value, priority });
             const delivered = result.delivery.delivered;
             MG.show(message, delivered === 1 ? "Sent to 1 device." : `Sent to ${delivered} devices.`, "success");
             body.value = "";

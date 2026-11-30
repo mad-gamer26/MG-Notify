@@ -4345,7 +4345,9 @@ struct CriticalAlertsView: View {
                 }
             }
             Section {
-                Button("Send a Test Critical Alert") { Task { await model.sendTest(priority: 2) } }
+                if model.criticalAlerts {
+                    Button("Send a Test Critical Alert") { Task { await model.sendTest(priority: 2) } }
+                }
                 Button("Send a Test Time-Sensitive Notification") { Task { await model.sendTest(priority: 1) } }
             } footer: {
                 Text("Sends a test to every device on this account.")
