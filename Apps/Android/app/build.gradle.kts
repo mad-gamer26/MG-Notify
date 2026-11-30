@@ -55,8 +55,8 @@ android {
         targetSdk = 37
         // versionName matches the iOS app's MARKETING_VERSION. versionCode goes up
         // with every Android release: the updater offers only a higher one.
-        versionCode = 4
-        versionName = "2.0"
+        versionCode = 5
+        versionName = "2.1"
         buildConfigField("String", "SERVER_URL", "\"${project.property("mgNotifyServer")}\"")
         buildConfigField("String", "PORTAL_URL", "\"https://notify.mad-gamer.com\"")
         // Where release builds look for updates of themselves.
