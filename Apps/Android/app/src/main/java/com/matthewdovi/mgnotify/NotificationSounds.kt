@@ -47,32 +47,55 @@ object NotificationSounds {
     }
 
     /**
-     * A critical notification's sound, played on the alarm stream so it's heard
-     * in silent mode, at [volume] (0 to 1) of the alarm volume.
+     * A critical notification's alarm: the phone's alarm tone (or the chosen
+     * sound), on the alarm stream so it's heard in silent mode, at [volume]
+     * (0 to 1) of the alarm volume, repeating until [stopCritical] (Stop Alarm,
+     * opening or dismissing the notification) or [CRITICAL_MAX_MS].
      */
     private var alarmPlayer: android.media.MediaPlayer? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val stopAfterLimit = Runnable { stopCritical() }
+    const val CRITICAL_MAX_MS = 30_000L
 
-    fun playCritical(context: Context, sound: String, volume: Float) {
-        alarmPlayer?.release()
-        val source: Uri = when (sound) {
-            SYSTEM_DEFAULT, NO_SOUND, "" -> Settings.System.DEFAULT_NOTIFICATION_URI
-            else -> File(soundsDirectory(context), sound).takeIf { it.exists() }?.let { Uri.fromFile(it) } ?: Settings.System.DEFAULT_NOTIFICATION_URI
-        }
-        alarmPlayer = runCatching {
-            android.media.MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build(),
-                )
-                setDataSource(context, source)
-                setVolume(volume.coerceIn(0f, 1f), volume.coerceIn(0f, 1f))
-                setOnCompletionListener { it.release(); if (alarmPlayer === it) alarmPlayer = null }
-                prepare()
-                start()
+    fun playCritical(context: Context, sound: String, volume: Float, repeat: Boolean = true) {
+        val appContext = context.applicationContext
+        mainHandler.post {
+            stopCritical()
+            val alarmTone = android.media.RingtoneManager.getActualDefaultRingtoneUri(appContext, android.media.RingtoneManager.TYPE_ALARM)
+                ?: Settings.System.DEFAULT_ALARM_ALERT_URI
+            val source: Uri = when (sound) {
+                SYSTEM_DEFAULT, NO_SOUND, "" -> alarmTone
+                else -> File(soundsDirectory(appContext), sound).takeIf { it.exists() }?.let { Uri.fromFile(it) } ?: alarmTone
             }
-        }.getOrNull()
+            val level = volume.coerceIn(0f, 1f)
+            try {
+                alarmPlayer = android.media.MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                    setDataSource(appContext, source)
+                    setVolume(level, level)
+                    isLooping = repeat
+                    if (!repeat) setOnCompletionListener { stopCritical() }
+                    prepare()
+                    start()
+                }
+                if (repeat) mainHandler.postDelayed(stopAfterLimit, CRITICAL_MAX_MS)
+            } catch (e: Exception) {
+                android.util.Log.w("MGNotify", "Couldn't play the critical alert sound from $source", e)
+                alarmPlayer?.release()
+                alarmPlayer = null
+            }
+        }
+    }
+
+    fun stopCritical() {
+        mainHandler.removeCallbacks(stopAfterLimit)
+        alarmPlayer?.let { runCatching { it.stop() }; it.release() }
+        alarmPlayer = null
     }
 
     fun soundsDirectory(context: Context): File =

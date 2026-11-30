@@ -98,11 +98,29 @@ object IncomingPush {
                     else -> NotificationCompat.PRIORITY_HIGH
                 },
             )
-            .apply { if (critical) setCategory(NotificationCompat.CATEGORY_ALARM) }
+            .apply {
+                if (critical) {
+                    setCategory(NotificationCompat.CATEGORY_ALARM)
+                    // Stop Alarm, or swiping it away, silences it.
+                    val stop = PendingIntent.getBroadcast(
+                        context, requestCode, Intent(context, StopAlarmReceiver::class.java),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
+                    addAction(0, "Stop Alarm", stop)
+                    setDeleteIntent(stop)
+                }
+            }
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .build()
         NotificationManagerCompat.from(context).notify(requestCode, notification)
         if (critical) NotificationSounds.playCritical(context, selectedSound, model.criticalVolume)
+    }
+}
+
+/** Silences a critical alert's alarm (its Stop Alarm button, or dismissing it). */
+class StopAlarmReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        NotificationSounds.stopCritical()
     }
 }

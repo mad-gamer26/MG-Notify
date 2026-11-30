@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
         // the system's (app in the background) carry the push's data keys.
         val payloadText = intent.getStringExtra(EXTRA_PUSH_PAYLOAD) ?: intent.getStringExtra("mg_notify")
         if (payloadText != null) {
+            // Opening a critical alert silences its alarm.
+            NotificationSounds.stopCritical()
             val payload = runCatching { JSONObject(payloadText) }.getOrNull()
             model.launch { model.receiveNotification(payload, openedByUser = true) }
             intent.removeExtra(EXTRA_PUSH_PAYLOAD)

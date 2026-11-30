@@ -617,8 +617,8 @@ class MGNotifyModel(private val app: Application) {
         )
     }
 
-    /** Plays the critical sound as it would arrive, for choosing the volume. */
-    fun previewCritical() = NotificationSounds.playCritical(app, selectedSound, criticalVolume)
+    /** Plays the critical sound once (choosing the volume, or while the app is open). */
+    fun previewCritical() = NotificationSounds.playCritical(app, selectedSound, criticalVolume, repeat = false)
 
     /** Titles of tests sent from this app in the last two minutes: shown as real notifications, not announced. */
     private val pendingTests = mutableMapOf<String, Long>()
