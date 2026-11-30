@@ -2196,6 +2196,7 @@ struct AccountNotification: Decodable, Identifiable {
         case email
         case html
         case seen
+        case priority
     }
 
     init(from decoder: Decoder) throws {
@@ -2207,6 +2208,7 @@ struct AccountNotification: Decodable, Identifiable {
         email = try container.decodeIfPresent(Bool.self, forKey: .email) ?? false
         html = try container.decodeIfPresent(String.self, forKey: .html)
         seen = try container.decodeIfPresent(Bool.self, forKey: .seen) ?? true
+        priority = try container.decodeIfPresent(Int.self, forKey: .priority)
     }
 
     private static let parser = ISO8601DateFormatter()
