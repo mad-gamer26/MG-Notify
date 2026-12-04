@@ -8,3 +8,8 @@ DerivedData/
 
 # Firebase client config for your own Firebase project (see Apps/Android/README.md)
 Apps/Android/app/google-services.json
+
+# Made by XcodeGen and build.sh
+Apps/Mac/*.xcodeproj
+Apps/Mac/Config/Info.plist
+Apps/Mac/build/

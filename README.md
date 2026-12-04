@@ -23,6 +23,7 @@ app is on the App Store, and the Android app can be downloaded from the site.
 | [`server/`](server) | The API: Rust (axum) with SQLite. Delivers through APNs, Firebase Cloud Messaging and Web Push, receives email notifications, and streams live updates to open apps. |
 | [`website/`](website) | The website: sign-up, dashboard, documentation and browser notifications. Static HTML, CSS and JavaScript with no build step. |
 | [`Apps/iOS/`](Apps/iOS) | The iPhone and iPad app (SwiftUI). |
+| [`Apps/Mac/`](Apps/Mac) | The Mac app (AppKit), which shares the iOS app's model. |
 | [`Apps/Android/`](Apps/Android) | The Android app (Kotlin, Jetpack Compose), which mirrors the iOS app. |
 
 Everything is built with accessibility first: VoiceOver and TalkBack users get
@@ -38,7 +39,7 @@ apps are open.
    [`server/deploy/mg-notify-site.conf`](server/deploy/mg-notify-site.conf),
    and proxy `/api/` to the server.
 3. Point the apps at your server. The iOS app's server URL is at the top of
-   `ContentView.swift`. For Android, build with `-PmgNotifyServer=<url>` and
+   `Platform.swift` (the Mac app uses it too). For Android, build with `-PmgNotifyServer=<url>` and
    add your own Firebase project's `google-services.json`; see
    [`Apps/Android/README.md`](Apps/Android/README.md).
 

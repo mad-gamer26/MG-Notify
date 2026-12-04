@@ -718,7 +718,7 @@ async function deleteAllKeys() {
 
 // Devices
 
-const PLATFORM_NAMES = { ios: "iPhone or iPad", android: "Android", web: "Browser" };
+const PLATFORM_NAMES = { ios: "iPhone or iPad", macos: "Mac", android: "Android", web: "Browser" };
 
 async function loadDevices() {
     try {

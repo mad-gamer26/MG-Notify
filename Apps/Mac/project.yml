@@ -1,0 +1,44 @@
+# MG Notify for the Mac: `xcodegen` makes "MG Notify Mac.xcodeproj".
+# The model, the server's types and the sounds are the iOS app's own files.
+name: MG Notify Mac
+options:
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: 5NJK4F832Z
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "2.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  MG Notify:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+      - path: "../iOS/MG Notify"
+        includes: [NotifyModel.swift, ServerTypes.swift, Platform.swift, Assets.xcassets]
+      - path: ../iOS/Shared
+    info:
+      path: Config/Info.plist
+      properties:
+        CFBundleDisplayName: MG Notify
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.utilities
+        ITSAppUsesNonExemptEncryption: false
+        # Testing against a server on this Mac.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        # The iOS app's: Apple's pushes are addressed to it.
+        PRODUCT_BUNDLE_IDENTIFIER: com.matthewdovi.MG-Notify
+        PRODUCT_NAME: MG Notify
+        PRODUCT_MODULE_NAME: MGNotify
+        CODE_SIGN_ENTITLEMENTS: Config/MG Notify.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -8,7 +8,12 @@ import Foundation
 enum SoundLibrary {
     static let appGroupIdentifier = "group.com.matthewdovi.MG-Notify"
     static let maximumDuration: Double = 30
+    #if os(macOS)
+    // The Mac app has no share extension to share them with.
+    static let sharedDefaults = UserDefaults.standard
+    #else
     static let sharedDefaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
+    #endif
 
     /// Kept as they are; everything else becomes CAF.
     private static let playableExtensions: Set<String> = ["aiff", "aif", "wav", "caf"]
@@ -27,14 +32,24 @@ enum SoundLibrary {
         }
     }
 
-    /// Library/Sounds in the app group, where iOS finds notification sounds.
-    static func soundsDirectory() -> URL {
+    /// The app group's Library (on the Mac, the app's own).
+    static func libraryDirectory() -> URL {
         let fileManager = FileManager.default
-        let library = fileManager
+        let own = fileManager.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        #if os(macOS)
+        return own
+        #else
+        return fileManager
             .containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)?
             .appending(path: "Library", directoryHint: .isDirectory)
-            ?? fileManager.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        let sounds = library.appending(path: "Sounds", directoryHint: .isDirectory)
+            ?? own
+        #endif
+    }
+
+    /// Library/Sounds there, where the system finds notification sounds.
+    static func soundsDirectory() -> URL {
+        let fileManager = FileManager.default
+        let sounds = libraryDirectory().appending(path: "Sounds", directoryHint: .isDirectory)
         if !fileManager.fileExists(atPath: sounds.path) {
             try? fileManager.createDirectory(at: sounds, withIntermediateDirectories: true)
         }
